@@ -58,34 +58,34 @@ public class VBProjectTests(TemporaryDirectoryFixture directory) : IClassFixture
                 false,
                 false,
                 """
-                    Module Program
-                        Sub Main()
-                            System.Console.WriteLine("Hello, World!")
-                        End Sub
-                    End Module
-                    """
+                Module Program
+                    Sub Main()
+                        System.Console.WriteLine("Hello, World!")
+                    End Sub
+                End Module
+                """
             },
             {
                 true,
                 false,
                 """
-                    Module Program
-                        Sub Main()
-                            WriteLine(""Hello, World!"")
-                        End Sub
-                    End Module
-                    """
+                Module Program
+                    Sub Main()
+                        WriteLine(""Hello, World!"")
+                    End Sub
+                End Module
+                """
             },
             {
                 false,
                 true,
                 """
-                    Module Program
-                        Async Sub Main()
-                            System.Console.WriteLine("Hello, World!")
-                        End Sub
-                    End Module
-                    """
+                Module Program
+                    Async Sub Main()
+                        System.Console.WriteLine("Hello, World!")
+                    End Sub
+                End Module
+                """
             },
         };
 }
