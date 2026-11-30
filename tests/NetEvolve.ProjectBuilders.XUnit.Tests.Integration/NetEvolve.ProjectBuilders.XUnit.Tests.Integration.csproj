@@ -20,7 +20,7 @@
     <PackageReference Include="NetEvolve.Extensions.XUnit.V3" />
     <PackageReference Include="Verify.ParametersHashing" />
     <PackageReference Include="Verify.XunitV3" />
-    <PackageReference Include="xunit.v3.mtp-v2" />
+    <PackageReference Include="xunit.v3" />
   </ItemGroup>
 
   <ItemGroup>
