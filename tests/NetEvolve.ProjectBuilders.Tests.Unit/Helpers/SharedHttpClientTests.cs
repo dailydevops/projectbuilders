@@ -198,15 +198,18 @@ public class SharedHttpClientTests
     }
 
     [Test]
-    public async Task SendAsync_ConnectionRefused_RetriesThenThrowsHttpRequestException()
+    public async Task SendAsync_ConnectionRefused_RetriesThenThrowsHttpRequestException(
+        CancellationToken cancellationToken = default
+    )
     {
+        cancellationToken.ThrowIfCancellationRequested();
         // Arrange - nothing is listening on this port, so every attempt fails with HttpRequestException,
         // exercising the exception-retry branch until the final attempt rethrows.
         var port = GetFreePort();
         var uri = new Uri($"http://127.0.0.1:{port}/");
 
         // Act
-        async Task Act() => _ = await SharedHttpClient.Instance.GetAsync(uri);
+        async Task Act() => _ = await SharedHttpClient.Instance.GetAsync(uri, cancellationToken);
 
         // Assert
         _ = await Assert.ThrowsAsync<HttpRequestException>(Act);
