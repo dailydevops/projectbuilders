@@ -10,6 +10,11 @@
     <PackageReference Include="TUnit" />
   </ItemGroup>
 
+  <ItemGroup Condition="'$(TargetFramework)' == 'net8.0' OR '$(TargetFramework)' == 'net9.0'">
+    <!-- NetEvolve.Extensions.TUnit 4.x pulls System.Diagnostics.DiagnosticSource 11.x on these TFMs, which breaks the inbox System.Net metrics. Use the shared-framework assembly instead. -->
+    <PackageReference Include="System.Diagnostics.DiagnosticSource" ExcludeAssets="runtime" />
+  </ItemGroup>
+
   <ItemGroup>
     <AssemblyAttribute Include="NetEvolve.Extensions.TUnit.UnitTestAttribute" />
   </ItemGroup>
