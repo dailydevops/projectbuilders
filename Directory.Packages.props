@@ -18,7 +18,7 @@
     <GlobalPackageReference Include="Roslynator.Refactorings" Version="5.0.1" />
   </ItemGroup>
   <ItemGroup>
-    <PackageVersion Include="CliWrap" Version="3.10.5" />
+    <PackageVersion Include="CliWrap" Version="3.12.0" />
     <PackageVersion Include="Microsoft.Testing.Extensions.CodeCoverage" Version="18.12.0" />
     <PackageVersion Include="NetEvolve.Arguments" Version="4.5.0" />
     <PackageVersion Include="NetEvolve.Extensions.TUnit" Version="4.0.0" />
