@@ -4,13 +4,13 @@
     <CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled>
   </PropertyGroup>
   <ItemGroup>
-    <GlobalPackageReference Include="CSharpier.MSBuild" Version="1.4.2" />
+    <GlobalPackageReference Include="CSharpier.MSBuild" Version="1.4.3" />
     <GlobalPackageReference Include="Microsoft.CodeAnalysis.BannedApiAnalyzers" Version="5.6.0" />
     <GlobalPackageReference Include="Microsoft.CodeAnalysis.NetAnalyzers" Version="11.0.101" />
     <GlobalPackageReference Include="Microsoft.SourceLink.GitHub" Version="11.0.101" />
-    <GlobalPackageReference Include="Microsoft.VisualStudio.Threading.Analyzers" Version="18.12.1" />
-    <GlobalPackageReference Include="NetEvolve.Analyzer" Version="0.20.92" />
-    <GlobalPackageReference Include="NetEvolve.Defaults" Version="2.10.144" />
+    <GlobalPackageReference Include="Microsoft.VisualStudio.Threading.Analyzers" Version="18.13.4" />
+    <GlobalPackageReference Include="NetEvolve.Analyzer" Version="0.20.171" />
+    <GlobalPackageReference Include="NetEvolve.Defaults" Version="3.1.52" />
     <GlobalPackageReference Include="Roslynator.Analyzers" Version="5.0.1" />
     <GlobalPackageReference Include="Roslynator.Formatting.Analyzers" Version="5.0.1" />
     <GlobalPackageReference Include="Roslynator.CodeAnalysis.Analyzers" Version="5.0.1" />
@@ -18,23 +18,23 @@
     <GlobalPackageReference Include="Roslynator.Refactorings" Version="5.0.1" />
   </ItemGroup>
   <ItemGroup>
-    <PackageVersion Include="CliWrap" Version="3.10.5" />
+    <PackageVersion Include="CliWrap" Version="3.12.0" />
     <PackageVersion Include="Microsoft.Testing.Extensions.CodeCoverage" Version="18.12.0" />
     <PackageVersion Include="NetEvolve.Arguments" Version="4.5.0" />
-    <PackageVersion Include="NetEvolve.Extensions.TUnit" Version="4.0.0" />
+    <PackageVersion Include="NetEvolve.Extensions.TUnit" Version="4.0.28" />
     <PackageVersion Include="NetEvolve.Extensions.XUnit.V3" Version="4.0.28" />
     <PackageVersion Include="System.Diagnostics.DiagnosticSource" Version="11.0.1" />
-    <PackageVersion Include="TUnit" Version="1.90.6" />
-    <PackageVersion Include="TUnit.Core" Version="1.90.6" />
+    <PackageVersion Include="TUnit" Version="1.95.10" />
+    <PackageVersion Include="TUnit.Core" Version="1.95.10" />
     <PackageVersion Include="Verify.ParametersHashing" Version="1.0.0" />
-    <PackageVersion Include="Verify.TUnit" Version="33.9.0" />
+    <PackageVersion Include="Verify.TUnit" Version="33.9.4" />
     <PackageVersion Include="Verify.XunitV3" Version="33.9.4" />
     <PackageVersion Include="xunit.v3" Version="4.0.4" />
     <PackageVersion Include="xunit.v3.extensibility.core" Version="4.0.4" />
   </ItemGroup>
   <ItemGroup Label="Transitive security pins">
     <!-- Transitive pin: older versions have known high severity advisories -->
-    <PackageVersion Include="System.Text.Json" Version="10.0.16" Condition="'$(TargetFramework)' != 'net10.0'" />
+    <PackageVersion Include="System.Text.Json" Version="11.0.1" Condition="'$(TargetFramework)' != 'net10.0'" />
     <PackageVersion Include="System.Text.Json" Version="11.0.1" Condition="'$(TargetFramework)' == 'net10.0'" />
   </ItemGroup>
 </Project>
