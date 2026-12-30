@@ -5,6 +5,8 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- NetEvolve.Extensions.TUnit needs a newer version than the floor the shipped packages declare. -->
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" VersionOverride="11.0.1" />
     <PackageReference Include="Microsoft.Testing.Extensions.CodeCoverage" />
     <PackageReference Include="NetEvolve.Extensions.TUnit" />
     <PackageReference Include="TUnit" />
