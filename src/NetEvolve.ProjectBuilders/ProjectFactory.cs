@@ -349,13 +349,22 @@ public sealed partial class ProjectFactory : IProjectFactory
     private void TrackStandardOutput(string message)
     {
         LogStandardOutput(message);
-        _output.Add(message);
+        AppendOutput(message);
     }
 
     private void TrackErrorOutput(string message)
     {
         LogErrorOutput(message);
-        _output.Add(message);
+        AppendOutput(message);
+    }
+
+    // CliWrap invokes the stdout and stderr delegates concurrently.
+    private void AppendOutput(string message)
+    {
+        lock (_output)
+        {
+            _output.Add(message);
+        }
     }
 
     [LoggerMessage(EventId = 1, Level = LogLevel.Information, Message = "{Message}")]

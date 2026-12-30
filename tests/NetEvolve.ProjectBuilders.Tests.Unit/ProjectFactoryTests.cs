@@ -2,6 +2,8 @@
 
 using System;
 using System.Collections.Generic;
+using System.Reflection;
+using System.Threading;
 using System.Threading.Tasks;
 using NetEvolve.ProjectBuilders;
 using NetEvolve.ProjectBuilders.Abstractions;
@@ -305,5 +307,47 @@ public class ProjectFactoryTests
 
         // Act & Assert
         projectFactory.EnrichSarifResults(null);
+    }
+
+    [Test]
+    public async Task TrackOutput_FromStdoutAndStderrThreads_LosesNoLines(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        await using var factory = ProjectFactory.Create();
+        var projectFactory = (ProjectFactory)factory;
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        var stdout = typeof(ProjectFactory)
+            .GetMethod("TrackStandardOutput", flags)!
+            .CreateDelegate<Action<string>>(projectFactory);
+        var stderr = typeof(ProjectFactory)
+            .GetMethod("TrackErrorOutput", flags)!
+            .CreateDelegate<Action<string>>(projectFactory);
+        const int perThread = 200_000;
+
+        await Task.WhenAll(
+            Task.Run(
+                () =>
+                {
+                    for (var i = 0; i < perThread; i++)
+                    {
+                        stdout("o");
+                    }
+                },
+                cancellationToken
+            ),
+            Task.Run(
+                () =>
+                {
+                    for (var i = 0; i < perThread; i++)
+                    {
+                        stderr("e");
+                    }
+                },
+                cancellationToken
+            )
+        );
+
+        _ = await Assert.That(projectFactory._output.Count).IsEqualTo(2 * perThread);
     }
 }
