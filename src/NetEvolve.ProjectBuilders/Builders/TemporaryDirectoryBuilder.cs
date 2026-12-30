@@ -52,14 +52,12 @@ internal sealed class TemporaryDirectoryBuilder : ITemporaryDirectoryBuilder
     /// <inheritdoc cref="ISubdirectoryBuilder.CreateFile(string)" />
     public Stream CreateFile(string fileName)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(fileName);
-
         if (!_directory.Exists)
         {
             _directory.Create();
         }
 
-        var fileInfo = new FileInfo(Path.Combine(_directory.FullName, fileName));
+        var fileInfo = new FileInfo(PathGuard.GetContainedPath(FullPath, fileName));
 
         if (fileInfo.Exists)
         {
@@ -70,11 +68,7 @@ internal sealed class TemporaryDirectoryBuilder : ITemporaryDirectoryBuilder
     }
 
     /// <inheritdoc cref="ISubdirectoryBuilder.GetFilePath(string)" />
-    public string GetFilePath(string fileName)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(fileName);
-        return Path.Combine(FullPath, fileName);
-    }
+    public string GetFilePath(string fileName) => PathGuard.GetContainedPath(FullPath, fileName);
 
     /// <summary>
     /// Initializes a new instance of the <see cref="TemporaryDirectoryBuilder"/> class.

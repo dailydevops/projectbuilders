@@ -45,7 +45,7 @@ public interface ISubdirectoryBuilder : IObjectBuilder
     /// </exception>
     /// <exception cref="ArgumentException">
     /// Thrown when <paramref name="directoryName"/> is empty, contains only whitespace characters,
-    /// or the subdirectory already exists.
+    /// is rooted or resolves outside of this directory, or the subdirectory already exists.
     /// </exception>
     ISubdirectoryBuilder CreateDirectory(string directoryName);
 
@@ -67,7 +67,8 @@ public interface ISubdirectoryBuilder : IObjectBuilder
     /// disposing this stream after writing.
     /// </returns>
     /// <exception cref="ArgumentException">
-    /// Thrown when a file with the specified name already exists in this directory.
+    /// Thrown when a file with the specified name already exists in this directory, or when
+    /// <paramref name="fileName"/> is rooted or resolves outside of this directory.
     /// </exception>
     Stream CreateFile(string fileName);
 
@@ -85,5 +86,8 @@ public interface ISubdirectoryBuilder : IObjectBuilder
     /// </remarks>
     /// <param name="fileName">The name of the file to get the path for. Must not be <see langword="null"/> or empty.</param>
     /// <returns>The absolute path to the file.</returns>
+    /// <exception cref="ArgumentException">
+    /// Thrown when <paramref name="fileName"/> is rooted or resolves outside of this directory.
+    /// </exception>
     string GetFilePath(string fileName);
 }

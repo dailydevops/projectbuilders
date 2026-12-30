@@ -55,9 +55,7 @@ internal sealed class SubdirectoryBuilder : ISubdirectoryBuilder
     /// <inheritdoc cref="ISubdirectoryBuilder.CreateFile(string)" />
     public Stream CreateFile(string fileName)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(fileName);
-
-        var fileInfo = new FileInfo(Path.Combine(_directory.FullName, fileName));
+        var fileInfo = new FileInfo(PathGuard.GetContainedPath(FullPath, fileName));
 
         if (fileInfo.Exists)
         {
@@ -71,5 +69,5 @@ internal sealed class SubdirectoryBuilder : ISubdirectoryBuilder
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
     /// <inheritdoc cref="ISubdirectoryBuilder.GetFilePath(string)" />
-    public string GetFilePath(string fileName) => Path.Combine(FullPath, fileName);
+    public string GetFilePath(string fileName) => PathGuard.GetContainedPath(FullPath, fileName);
 }
