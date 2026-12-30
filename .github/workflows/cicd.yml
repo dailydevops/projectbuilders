@@ -28,7 +28,7 @@ jobs:
   all:
     if: github.run_id != 1
     name: Build & Tests
-    uses: dailydevops/pipelines/.github/workflows/build-dotnet-matrix.yml@60d52fbeab9064d20c54011b2ab1c0f2aba04500 # 2.11.0
+    uses: dailydevops/pipelines/.github/workflows/build-dotnet-matrix.yml@b7098a793d45c0617437b45c398165b5c95b241b # 2.11.4
     with:
       disableTestsOnLinux: false
       disableTestsOnMacOs: false
