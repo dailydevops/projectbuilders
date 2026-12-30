@@ -309,7 +309,7 @@ public sealed partial class ProjectFactory : IProjectFactory
             }
 
             var ruleId = match.Value.TrimEnd(':');
-            var previousColonIndex = outputLine.LastIndexOf(':', match.Index);
+            var previousColonIndex = outputLine.AsSpan(0, match.Index).LastIndexOf(':');
             var ruleLevel = outputLine.Substring(previousColonIndex + 1, match.Index - previousColonIndex - 1).Trim();
 
             var message = outputLine[(match.Index + match.Length + 1)..];

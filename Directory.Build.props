@@ -12,7 +12,7 @@
   </PropertyGroup>
 
   <PropertyGroup>
-    <ProjectTargetFrameworks>net8.0;net9.0;net10.0</ProjectTargetFrameworks>
-    <TestTargetFrameworks>net8.0;net9.0;net10.0</TestTargetFrameworks>
+    <ProjectTargetFrameworks>net8.0;net9.0;net10.0;net11.0</ProjectTargetFrameworks>
+    <TestTargetFrameworks>net8.0;net9.0;net10.0;net11.0</TestTargetFrameworks>
   </PropertyGroup>
 </Project>
