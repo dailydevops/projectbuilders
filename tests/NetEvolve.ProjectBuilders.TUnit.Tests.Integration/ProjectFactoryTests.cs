@@ -1,7 +1,10 @@
 ﻿namespace NetEvolve.ProjectBuilders.TUnit.Tests.Integration;
 
+using System;
+using System.Collections.Concurrent;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
 using NetEvolve.Extensions.TUnit.Logging;
 using NetEvolve.ProjectBuilders;
 using NetEvolve.ProjectBuilders.Builders;
@@ -84,5 +87,55 @@ public class ProjectFactoryTests(TemporaryDirectory directory)
             .BuildAsync(cancellationToken: cancellationToken);
 
         _ = await Assert.That(result.HasNoErrorsOrWarnings()).IsTrue();
+    }
+
+    [Test]
+    public async Task BuildAsync_DebugLogging_DoesNotLogEnvironmentVariableValues(
+        CancellationToken cancellationToken = default
+    )
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var logger = new ListLogger();
+        var subdirectory = directory.CreateDirectory(
+            nameof(BuildAsync_DebugLogging_DoesNotLogEnvironmentVariableValues)
+        );
+        await using var factory = ProjectFactory.Create(directory: subdirectory, logger: logger);
+
+        _ = await factory
+            .AddEnvironmentVariable("SYNTHETIC_FEED_PASSWORD", "synthetic-secret-value")
+            .AddCSharpProject(projectBuilder => projectBuilder.WithTargetFramework(TargetFramework.Net8))
+            .AddGlobalJson(Constants.RuntimeSdkDefault, jsonBuilder =>
+                jsonBuilder.SetRollForward(RollForward.LatestMajor)
+            )
+            .BuildAsync(cancellationToken: cancellationToken);
+
+        using (Assert.Multiple())
+        {
+            _ = await Assert
+                .That(logger.Messages)
+                .Contains(x => x.Contains("SYNTHETIC_FEED_PASSWORD", StringComparison.Ordinal));
+            _ = await Assert
+                .That(logger.Messages)
+                .DoesNotContain(x => x.Contains("synthetic-secret-value", StringComparison.Ordinal));
+        }
+    }
+
+    private sealed class ListLogger : ILogger<ProjectFactory>
+    {
+        public ConcurrentQueue<string> Messages { get; } = new();
+
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            LogLevel logLevel,
+            EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter
+        ) => Messages.Enqueue(formatter(state, exception));
     }
 }
