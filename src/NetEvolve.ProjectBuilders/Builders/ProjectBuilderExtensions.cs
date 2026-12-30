@@ -2,6 +2,7 @@
 
 using System;
 using System.IO;
+using System.Linq;
 using System.Text;
 using NetEvolve.Arguments;
 using NetEvolve.ProjectBuilders.Abstractions;
@@ -251,6 +252,10 @@ public static class ProjectBuilderExtensions
     /// dependencies in .NET projects.
     /// </para>
     /// <para>
+    /// Each distinct package ID adds its own item. Calling this method again with the same
+    /// package ID (ignoring case) overwrites all values of the existing item.
+    /// </para>
+    /// <para>
     /// See <see href="https://learn.microsoft.com/en-us/nuget/consume-packages/package-references-in-project-files"/> for more information.
     /// </para>
     /// </remarks>
@@ -283,7 +288,12 @@ public static class ProjectBuilderExtensions
 
         if (builder is ProjectBuilder projectBuilder)
         {
-            var item = projectBuilder.GetOrAddItemGroupItem<PackageReferenceItem>();
+            // NuGet package ids are case-insensitive.
+            var item = GetOrAddReference<PackageReferenceItem>(
+                projectBuilder,
+                name,
+                StringComparison.OrdinalIgnoreCase
+            );
             item.Include = name;
             item.Version = string.IsNullOrWhiteSpace(version) ? null : version;
             item.VersionOverride = string.IsNullOrWhiteSpace(versionOverride) ? null : versionOverride;
@@ -300,8 +310,14 @@ public static class ProjectBuilderExtensions
     /// Adds a project reference to the project.
     /// </summary>
     /// <remarks>
+    /// <para>
     /// This method adds a ProjectReference item to the project, enabling the project to depend on
     /// another project's compiled output within the same solution or local file system.
+    /// </para>
+    /// <para>
+    /// Each distinct path adds its own item. Calling this method again with the same
+    /// path overwrites all values of the existing item.
+    /// </para>
     /// </remarks>
     /// <typeparam name="T">The type of the project builder.</typeparam>
     /// <param name="builder">The project builder to add the project reference to. Must not be <see langword="null"/>.</param>
@@ -328,7 +344,7 @@ public static class ProjectBuilderExtensions
 
         if (builder is ProjectBuilder projectBuilder)
         {
-            var item = projectBuilder.GetOrAddItemGroupItem<ProjectReferenceItem>();
+            var item = GetOrAddReference<ProjectReferenceItem>(projectBuilder, include, StringComparison.Ordinal);
             item.Include = include;
             item.GeneratePathProperty = generatePathProperty;
             item.Aliases = aliases;
@@ -338,4 +354,9 @@ public static class ProjectBuilderExtensions
         }
         return builder;
     }
+
+    private static T GetOrAddReference<T>(ProjectBuilder builder, string include, StringComparison comparison)
+        where T : class, IItemGroupItem, new() =>
+        builder.ItemGroup.Items.OfType<T>().FirstOrDefault(item => string.Equals(item.Include, include, comparison))
+        ?? builder.ItemGroup.Add<T>();
 }

@@ -279,4 +279,88 @@ public class ProjectBuilderExtensionsTests
         // Assert
         _ = Assert.Throws<ArgumentException>(Act);
     }
+
+    [Test]
+    public async Task AddPackageReference_Twice_EmitsBothReferences(CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var xml = await CreateProjectXmlAsync(
+            builder => builder.AddPackageReference("Package.One", "1.0.0").AddPackageReference("Package.Two", "2.0.0"),
+            cancellationToken
+        );
+
+        using (Assert.Multiple())
+        {
+            _ = await Assert.That(xml).Contains("<PackageReference Include=\"Package.One\" Version=\"1.0.0\" />");
+            _ = await Assert.That(xml).Contains("<PackageReference Include=\"Package.Two\" Version=\"2.0.0\" />");
+        }
+    }
+
+    [Test]
+    public async Task AddProjectReference_Twice_EmitsBothReferences(CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var xml = await CreateProjectXmlAsync(
+            builder => builder.AddProjectReference("../One/One.csproj").AddProjectReference("../Two/Two.csproj"),
+            cancellationToken
+        );
+
+        using (Assert.Multiple())
+        {
+            _ = await Assert.That(xml).Contains("<ProjectReference Include=\"../One/One.csproj\" />");
+            _ = await Assert.That(xml).Contains("<ProjectReference Include=\"../Two/Two.csproj\" />");
+        }
+    }
+
+    [Test]
+    public async Task AddPackageReference_SameNameTwice_UpdatesExistingReference(
+        CancellationToken cancellationToken = default
+    )
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var xml = await CreateProjectXmlAsync(
+            builder => builder.AddPackageReference("Package.One", "1.0.0").AddPackageReference("package.one", "2.0.0"),
+            cancellationToken
+        );
+
+        using (Assert.Multiple())
+        {
+            _ = await Assert.That(xml).Contains("<PackageReference Include=\"package.one\" Version=\"2.0.0\" />");
+            _ = await Assert.That(xml).DoesNotContain("1.0.0");
+        }
+    }
+
+    [Test]
+    public async Task AddProjectReference_SamePathTwice_UpdatesExistingReference(
+        CancellationToken cancellationToken = default
+    )
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var xml = await CreateProjectXmlAsync(
+            builder =>
+                builder
+                    .AddProjectReference("../One/One.csproj")
+                    .AddProjectReference("../One/One.csproj", aliases: "one"),
+            cancellationToken
+        );
+
+        _ = await Assert.That(xml.Split("<ProjectReference ").Length).IsEqualTo(2);
+        _ = await Assert.That(xml).Contains("one");
+    }
+
+    private static async Task<string> CreateProjectXmlAsync(
+        Action<ProjectBuilder> configure,
+        CancellationToken cancellationToken
+    )
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        await using var directory = new TemporaryDirectoryBuilder();
+        await directory.CreateAsync(cancellationToken: cancellationToken);
+        await using var builder = new ProjectBuilder(directory, Constants.CSharpProjectFileName);
+
+        configure(builder);
+        await builder.CreateAsync(cancellationToken);
+
+        return await File.ReadAllTextAsync(builder.FullPath, cancellationToken);
+    }
 }
