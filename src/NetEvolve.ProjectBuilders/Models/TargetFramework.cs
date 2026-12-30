@@ -12,7 +12,7 @@ using NetEvolve.Arguments;
 /// <para>
 /// This readonly struct encapsulates information about a .NET target framework, including its name,
 /// value (moniker), and optional platform specification. The library provides predefined instances
-/// for all official .NET frameworks from .NET 5 through .NET 10, including platform-specific variants.
+/// for all official .NET frameworks from .NET 5 through .NET 11, including platform-specific variants.
 /// </para>
 /// <para>
 /// Target frameworks determine which .NET runtime and APIs are available for a project. The framework
@@ -535,6 +535,69 @@ public readonly record struct TargetFramework
     /// <value>The TargetFramework instance for "net10.0-windows".</value>
     public static TargetFramework Net10Windows { get; } =
         Create(nameof(Net10Windows), "net10.0-windows", TargetPlatform.Windows);
+
+    /// <summary>
+    /// Gets the target framework for .NET 11.
+    /// </summary>
+    /// <remarks>
+    /// .NET 11 was released in November 2026.
+    /// </remarks>
+    /// <value>The TargetFramework instance for "net11.0".</value>
+    public static TargetFramework Net11 { get; } = Create(nameof(Net11), "net11.0");
+
+    /// <summary>
+    /// Gets the target framework for .NET 11 on Android.
+    /// </summary>
+    /// <value>The TargetFramework instance for "net11.0-android".</value>
+    public static TargetFramework Net11Android { get; } =
+        Create(nameof(Net11Android), "net11.0-android", TargetPlatform.Android);
+
+    /// <summary>
+    /// Gets the target framework for .NET 11 on Browser (Blazor WebAssembly).
+    /// </summary>
+    /// <value>The TargetFramework instance for "net11.0-browser".</value>
+    public static TargetFramework Net11Browser { get; } =
+        Create(nameof(Net11Browser), "net11.0-browser", TargetPlatform.Browser);
+
+    /// <summary>
+    /// Gets the target framework for .NET 11 on iOS.
+    /// </summary>
+    /// <value>The TargetFramework instance for "net11.0-ios".</value>
+    public static TargetFramework Net11iOS { get; } = Create(nameof(Net11iOS), "net11.0-ios", TargetPlatform.iOS);
+
+    /// <summary>
+    /// Gets the target framework for .NET 11 on Mac Catalyst.
+    /// </summary>
+    /// <value>The TargetFramework instance for "net11.0-maccatalyst".</value>
+    public static TargetFramework Net11MacCatalyst { get; } =
+        Create(nameof(Net11MacCatalyst), "net11.0-maccatalyst", TargetPlatform.MacCatalyst);
+
+    /// <summary>
+    /// Gets the target framework for .NET 11 on macOS.
+    /// </summary>
+    /// <value>The TargetFramework instance for "net11.0-macos".</value>
+    public static TargetFramework Net11MacOs { get; } =
+        Create(nameof(Net11MacOs), "net11.0-macos", TargetPlatform.MacOs);
+
+    /// <summary>
+    /// Gets the target framework for .NET 11 on Tizen.
+    /// </summary>
+    /// <value>The TargetFramework instance for "net11.0-tizen".</value>
+    public static TargetFramework Net11Tizen { get; } =
+        Create(nameof(Net11Tizen), "net11.0-tizen", TargetPlatform.Tizen);
+
+    /// <summary>
+    /// Gets the target framework for .NET 11 on tvOS.
+    /// </summary>
+    /// <value>The TargetFramework instance for "net11.0-tvos".</value>
+    public static TargetFramework Net11tvOS { get; } = Create(nameof(Net11tvOS), "net11.0-tvos", TargetPlatform.tvOS);
+
+    /// <summary>
+    /// Gets the target framework for .NET 11 on Windows.
+    /// </summary>
+    /// <value>The TargetFramework instance for "net11.0-windows".</value>
+    public static TargetFramework Net11Windows { get; } =
+        Create(nameof(Net11Windows), "net11.0-windows", TargetPlatform.Windows);
 
     /// <summary>
     /// Gets the target framework for .NET Standard 1.0.
