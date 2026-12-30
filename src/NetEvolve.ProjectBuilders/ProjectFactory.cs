@@ -259,7 +259,7 @@ public sealed partial class ProjectFactory : IProjectFactory
 
                 foreach (var kvp in EnvironmentVariables)
                 {
-                    LogEnvironmentVariable(kvp.Key, kvp.Value);
+                    LogEnvironmentVariable(kvp.Key);
                     _ = env.Set(kvp.Key, kvp.Value);
                 }
             })
@@ -373,6 +373,6 @@ public sealed partial class ProjectFactory : IProjectFactory
     [LoggerMessage(EventId = 5, Level = LogLevel.Debug, Message = "Environment Variables:")]
     private partial void LogEnvironmentVariables();
 
-    [LoggerMessage(EventId = 6, Level = LogLevel.Debug, Message = "  `{Key}`: `{Value}`")]
-    private partial void LogEnvironmentVariable(string key, string? value);
+    [LoggerMessage(EventId = 6, Level = LogLevel.Debug, Message = "  `{Key}`")]
+    private partial void LogEnvironmentVariable(string key);
 }
