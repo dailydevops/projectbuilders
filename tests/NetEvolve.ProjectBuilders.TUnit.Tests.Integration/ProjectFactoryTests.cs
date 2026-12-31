@@ -73,6 +73,82 @@ public class ProjectFactoryTests(TemporaryDirectory directory)
     }
 
     [Test]
+    public async Task BuildAsync_BuildPrintsEnvironmentVariable_MasksValueInLogAndResult(
+        CancellationToken cancellationToken = default
+    )
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var logger = new ListLogger();
+        var subdirectory = directory.CreateDirectory(
+            nameof(BuildAsync_BuildPrintsEnvironmentVariable_MasksValueInLogAndResult)
+        );
+        await subdirectory.CreateAsync(cancellationToken);
+        await File.WriteAllTextAsync(
+            subdirectory.GetFilePath("Directory.Build.targets"),
+            """
+            <Project>
+              <Target Name="PrintVariable" BeforeTargets="CoreCompile">
+                <Message Importance="high" Text="printed: $(SYNTHETIC_FEED_PASSWORD)" />
+                <Warning Code="NEP0001" Text="printed: $(SYNTHETIC_FEED_PASSWORD)" />
+              </Target>
+            </Project>
+            """,
+            cancellationToken
+        );
+        await using var factory = ProjectFactory.Create(directory: subdirectory, logger: logger);
+
+        var result = await factory
+            .AddEnvironmentVariable("SYNTHETIC_FEED_PASSWORD", "synthetic-secret-value")
+            .AddCSharpProject(projectBuilder => projectBuilder.WithTargetFramework(TargetFramework.Net8))
+            .AddGlobalJson(Constants.RuntimeSdkDefault, jsonBuilder =>
+                jsonBuilder.SetRollForward(RollForward.LatestMajor)
+            )
+            .BuildAsync(cancellationToken: cancellationToken);
+
+        using (Assert.Multiple())
+        {
+            _ = await Assert.That(logger.Messages).Contains(x => x.Contains("printed: ***", StringComparison.Ordinal));
+            _ = await Assert
+                .That(logger.Messages)
+                .DoesNotContain(x => x.Contains("synthetic-secret-value", StringComparison.Ordinal));
+            _ = await Assert.That(result.HasWarning("NEP0001")).IsTrue();
+            _ = await Assert
+                .That(result.Results)
+                .DoesNotContain(x =>
+                    x.RuleId == "NEP0001"
+                    && x.Message!.Text!.Contains("synthetic-secret-value", StringComparison.Ordinal)
+                );
+        }
+    }
+
+    [Test]
+    public async Task BuildAsync_SdkFailurePrintsEnvironmentVariable_MasksValueInLogAndResult(
+        CancellationToken cancellationToken = default
+    )
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        // The SDK resolution error prints the requested version, which stands in for a secret here.
+        var logger = new ListLogger();
+        await using var factory = ProjectFactory.Create(logger: logger);
+        _ = factory.AddEnvironmentVariable("SYNTHETIC_VERSION", "99.0.100");
+        _ = factory.AddCSharpProject(pb => pb.WithDefaults()).AddGlobalJson("99.0.100");
+
+        var result = await factory.BuildAsync(cancellationToken: cancellationToken);
+
+        using (Assert.Multiple())
+        {
+            _ = await Assert.That(result.HasErrors()).IsTrue();
+            _ = await Assert.That(result.Results[0].Message?.Text).Contains("***");
+            _ = await Assert.That(result.Results[0].Message?.Text).DoesNotContain("99.0.100");
+            _ = await Assert
+                .That(logger.Messages)
+                .DoesNotContain(x => x.Contains("99.0.100", StringComparison.Ordinal));
+        }
+    }
+
+    [Test]
     public async Task BuildAsync_WithoutEnvironmentVariables_StillBuildsSuccessfully(
         CancellationToken cancellationToken = default
     )

@@ -59,6 +59,17 @@ public sealed partial class ProjectFactory : IProjectFactory
     private bool _disposedValue;
     internal readonly List<string> _output;
 
+    // Built-in values that are not sensitive and therefore stay readable in the output.
+    private static readonly Dictionary<string, string> NonSensitiveDefaults = new(StringComparer.OrdinalIgnoreCase)
+    {
+        { "DOTNET_CLI_TELEMETRY_OPTOUT", "true" },
+        { "DOTNET_NOLOGO", "true" },
+        { "DOTNET_SKIP_FIRST_TIME_EXPERIENCE", "true" },
+    };
+
+    // Never cleared, because _output can still hold lines with a value which was overwritten since.
+    private readonly HashSet<string> _sensitiveValues = new(StringComparer.Ordinal);
+
     internal Dictionary<string, string?> EnvironmentVariables { get; init; }
     internal HashSet<IObjectBuilder> ObjectBuilders { get; init; }
 
@@ -88,11 +99,13 @@ public sealed partial class ProjectFactory : IProjectFactory
         EnvironmentVariables = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
         {
             { "CI", null },
-            { "DOTNET_CLI_TELEMETRY_OPTOUT", "true" },
-            { "DOTNET_NOLOGO", "true" },
-            { "DOTNET_SKIP_FIRST_TIME_EXPERIENCE", "true" },
             { "GITHUB_ACTIONS", null },
         };
+        foreach (var (name, value) in NonSensitiveDefaults)
+        {
+            EnvironmentVariables.Add(name, value);
+        }
+
         ObjectBuilders = [];
     }
 
@@ -126,6 +139,14 @@ public sealed partial class ProjectFactory : IProjectFactory
         if (!EnvironmentVariables.TryAdd(name, value))
         {
             EnvironmentVariables[name] = value;
+        }
+
+        if (!NonSensitiveDefaults.TryGetValue(name, out var defaultValue) || value != defaultValue)
+        {
+            // The output is processed line by line, so each line of a multi-line value is masked on its own.
+            _sensitiveValues.UnionWith(
+                value.Split(NewLineSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            );
         }
 
         return this;
@@ -215,7 +236,7 @@ public sealed partial class ProjectFactory : IProjectFactory
         if (!sarif.HasNoErrorsOrWarnings() && _logger.IsEnabled(LogLevel.Information))
         {
 #pragma warning disable CA1873 // Avoid potentially expensive logging
-            LogSarifResult(string.Join('\n', sarif.Results.Select(x => x.ToString())));
+            LogSarifResult(MaskSensitiveValues(string.Join('\n', sarif.Results.Select(x => x.ToString()))));
 #pragma warning restore CA1873 // Avoid potentially expensive logging
         }
 
@@ -233,7 +254,7 @@ public sealed partial class ProjectFactory : IProjectFactory
 
         var message =
             $"`dotnet {Constants.CommandBuild}` failed with exit code {exitCode} without writing "
-            + $"`{Constants.OutputFileName}`.\n{string.Join('\n', _output)}";
+            + $"`{Constants.OutputFileName}`.\n{MaskSensitiveValues(string.Join('\n', _output))}";
 
         sarif.Runs.Add(
             new OutputRun
@@ -347,7 +368,14 @@ public sealed partial class ProjectFactory : IProjectFactory
             var previousColonIndex = outputLine.AsSpan(0, match.Index).LastIndexOf(':');
             var ruleLevel = outputLine.Substring(previousColonIndex + 1, match.Index - previousColonIndex - 1).Trim();
 
-            var message = outputLine[(match.Index + match.Length + 1)..];
+            var message = MaskSensitiveValues(outputLine[(match.Index + match.Length + 1)..]);
+
+            // The severity must survive masking, any other text in front of the rule ID must not leak.
+            if (ruleLevel is not ("error" or "warning"))
+            {
+                var prefix = MaskSensitiveValues(outputLine[..match.Index]);
+                ruleLevel = prefix[(prefix.AsSpan().LastIndexOf(':') + 1)..].Trim();
+            }
 
             filteredResults.Add(
                 new OutputRunResult
@@ -383,15 +411,23 @@ public sealed partial class ProjectFactory : IProjectFactory
 
     private void TrackStandardOutput(string message)
     {
-        LogStandardOutput(message);
+        var masked = MaskSensitiveValues(message);
+        LogStandardOutput(masked);
         AppendOutput(message);
     }
 
     private void TrackErrorOutput(string message)
     {
-        LogErrorOutput(message);
+        var masked = MaskSensitiveValues(message);
+        LogErrorOutput(masked);
         AppendOutput(message);
     }
+
+    // Longest first, so a value which contains another one does not leave a remainder behind.
+    private string MaskSensitiveValues(string text) =>
+        _sensitiveValues
+            .OrderByDescending(x => x.Length)
+            .Aggregate(text, (current, value) => current.Replace(value, "***", StringComparison.Ordinal));
 
     // CliWrap invokes the stdout and stderr delegates concurrently.
     private void AppendOutput(string message)
