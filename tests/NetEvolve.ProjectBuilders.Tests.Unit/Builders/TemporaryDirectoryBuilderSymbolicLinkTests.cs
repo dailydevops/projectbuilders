@@ -21,9 +21,14 @@ public class TemporaryDirectoryBuilderSymbolicLinkTests
             var childFile = Path.Combine(target.CreateSubdirectory("child").FullName, "child.txt");
             await File.WriteAllTextAsync(rootFile, "root", cancellationToken);
             await File.WriteAllTextAsync(childFile, "child", cancellationToken);
+            // Read-only targets must stay read-only, the read-only entry below forces the attribute cleanup.
+            File.SetAttributes(rootFile, File.GetAttributes(rootFile) | FileAttributes.ReadOnly);
+            File.SetAttributes(childFile, File.GetAttributes(childFile) | FileAttributes.ReadOnly);
 
             var directory = new TemporaryDirectoryBuilder();
-            _ = directory.CreateDirectory("nested");
+            var nested = directory.CreateDirectory("nested");
+            await using (nested.CreateFile("read-only.txt")) { }
+            File.SetAttributes(nested.GetFilePath("read-only.txt"), FileAttributes.ReadOnly);
             try
             {
                 _ = Directory.CreateSymbolicLink(Path.Combine(directory.FullPath, "directory-link"), target.FullName);
@@ -39,6 +44,8 @@ public class TemporaryDirectoryBuilderSymbolicLinkTests
                 Skip.Test($"Creating symbolic links requires a privilege on Windows: {ex.Message}");
             }
 
+            File.SetAttributes(nested.FullPath, File.GetAttributes(nested.FullPath) | FileAttributes.ReadOnly);
+
             // Act
             await directory.DisposeAsync();
 
@@ -48,10 +55,17 @@ public class TemporaryDirectoryBuilderSymbolicLinkTests
                 _ = await Assert.That(Directory.Exists(directory.FullPath)).IsFalse();
                 _ = await Assert.That(File.Exists(rootFile)).IsTrue();
                 _ = await Assert.That(File.Exists(childFile)).IsTrue();
+                _ = await Assert.That(File.GetAttributes(rootFile).HasFlag(FileAttributes.ReadOnly)).IsTrue();
+                _ = await Assert.That(File.GetAttributes(childFile).HasFlag(FileAttributes.ReadOnly)).IsTrue();
             }
         }
         finally
         {
+            foreach (var file in target.EnumerateFiles("*", SearchOption.AllDirectories))
+            {
+                file.IsReadOnly = false;
+            }
+
             target.Delete(true);
         }
     }
