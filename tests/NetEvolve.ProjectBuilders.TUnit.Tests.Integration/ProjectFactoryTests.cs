@@ -4,6 +4,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -146,6 +147,73 @@ public class ProjectFactoryTests(TemporaryDirectory directory)
                 .That(logger.Messages)
                 .DoesNotContain(x => x.Contains("99.0.100", StringComparison.Ordinal));
         }
+    }
+
+    [Test]
+    public async Task BuildAsync_InheritedVariableAndPropertyArgument_AreMasked(
+        CancellationToken cancellationToken = default
+    )
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var subdirectory = directory.CreateDirectory(nameof(BuildAsync_InheritedVariableAndPropertyArgument_AreMasked));
+        await subdirectory.CreateAsync(cancellationToken);
+        await File.WriteAllTextAsync(
+            subdirectory.GetFilePath("Directory.Build.targets"),
+            """
+            <Project>
+              <Target Name="FailBeforeCompile" BeforeTargets="CoreCompile">
+                <Error Text="values $(SYNTHETIC_INHERITED_TOKEN) $(SyntheticApiKey)" />
+              </Target>
+            </Project>
+            """,
+            cancellationToken
+        );
+        var logger = new CollectingLogger();
+        await using var factory = ProjectFactory.Create(directory: subdirectory, logger: logger);
+        _ = factory
+            .AddCSharpProject(projectBuilder => projectBuilder.WithTargetFramework(TargetFramework.Net10))
+            .AddGlobalJson(Constants.RuntimeSdkDefault, jsonBuilder =>
+                jsonBuilder.SetRollForward(RollForward.LatestMajor)
+            );
+
+        Environment.SetEnvironmentVariable("SYNTHETIC_INHERITED_TOKEN", "synthetic-inherited");
+        try
+        {
+            var result = await factory.BuildAsync(["-p:SyntheticApiKey=synthetic-argument"], cancellationToken);
+
+            var message = string.Join('\n', result.Results.Select(x => x.Message?.Text));
+            var log = string.Join('\n', logger.Messages);
+            using (Assert.Multiple())
+            {
+                _ = await Assert.That(message).Contains("values *** ***");
+                _ = await Assert.That(log).Contains("values *** ***");
+                _ = await Assert.That(message + log).DoesNotContain("synthetic-inherited");
+                _ = await Assert.That(message + log).DoesNotContain("synthetic-argument");
+            }
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("SYNTHETIC_INHERITED_TOKEN", null);
+        }
+    }
+
+    private sealed class CollectingLogger : ILogger<ProjectFactory>
+    {
+        public ConcurrentQueue<string> Messages { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            LogLevel logLevel,
+            EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter
+        ) => Messages.Enqueue(formatter(state, exception));
     }
 
     [Test]

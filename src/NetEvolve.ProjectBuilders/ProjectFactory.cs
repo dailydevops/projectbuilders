@@ -1,6 +1,7 @@
 ﻿namespace NetEvolve.ProjectBuilders;
 
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -53,6 +54,20 @@ public sealed partial class ProjectFactory : IProjectFactory
 {
     /* language=regex */
     private const string RulesFilterPattern = @"(NU|NEP)\d{4}";
+
+    // PAT only counts as a separate segment, otherwise PATH would be masked.
+    private static readonly Regex SensitiveName = new(
+        "TOKEN|SECRET|PASSWORD|KEY|CREDENTIAL|CONNECTIONSTRING|(?<![A-Z0-9])PAT(?![A-Z0-9])",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant
+    );
+
+    private static readonly Regex PropertySwitch = new(
+        "^(--?|/)p(roperty)?:",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant
+    );
+
+    // Splits at ';' outside of quotes, a single unpaired quote is an ordinary character.
+    private static readonly Regex PropertyPair = new("(\"[^\"]*\"|[^;])+", RegexOptions.CultureInvariant);
 
     private readonly ILogger<ProjectFactory> _logger;
     private readonly ITestPackageBuilder? _testPackageBuilder;
@@ -148,14 +163,57 @@ public sealed partial class ProjectFactory : IProjectFactory
 
         if (!NonSensitiveDefaults.TryGetValue(name, out var defaultValue) || value != defaultValue)
         {
-            // The output is processed line by line, so each line of a multi-line value is masked on its own.
-            _sensitiveValues.UnionWith(
-                value.Split(NewLineSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            );
+            AddSensitiveValue(value);
         }
 
         return this;
     }
+
+    // Values which reach the dotnet commands without AddEnvironmentVariable, recognized by their name.
+    internal void AddSensitiveValues(string[]? args)
+    {
+        foreach (DictionaryEntry variable in Environment.GetEnvironmentVariables())
+        {
+            if (SensitiveName.IsMatch((string)variable.Key))
+            {
+                AddSensitiveValue((string)variable.Value!);
+            }
+        }
+
+        foreach (var arg in args ?? [])
+        {
+            var propertySwitch = PropertySwitch.Match(arg);
+            if (!propertySwitch.Success)
+            {
+                continue;
+            }
+
+            // A part without '=' belongs to the value of the property before it.
+            var isSensitive = false;
+            foreach (Match pair in PropertyPair.Matches(arg.Substring(propertySwitch.Length)))
+            {
+                var separator = pair.Value.IndexOf('=', StringComparison.Ordinal);
+                if (separator >= 0)
+                {
+                    isSensitive = SensitiveName.IsMatch(pair.Value.AsSpan(0, separator));
+                }
+
+                if (isSensitive)
+                {
+                    var value = pair.Value.AsSpan(separator + 1).Trim().Trim('"').ToString();
+                    AddSensitiveValue(value);
+                    // MSBuild decodes escaped characters, e.g. %3B, before it prints the value.
+                    AddSensitiveValue(Uri.UnescapeDataString(value));
+                }
+            }
+        }
+    }
+
+    // The output is processed line by line, so each line of a multi-line value is masked on its own.
+    private void AddSensitiveValue(string value) =>
+        _sensitiveValues.UnionWith(
+            value.Split(NewLineSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+        );
 
     /// <inheritdoc cref="IProjectFactory.AddEnvironmentVariables"/>
     public IProjectFactory AddEnvironmentVariables(params KeyValuePair<string, string?>[] variables)
@@ -215,6 +273,8 @@ public sealed partial class ProjectFactory : IProjectFactory
 
         // The result must only be enriched with the output of this build.
         _output.Clear();
+
+        AddSensitiveValues(args);
 
         // Create temporary directory for testing
         await _tempDirectory.CreateAsync(cancellationToken).ConfigureAwait(false);
