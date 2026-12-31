@@ -1,6 +1,7 @@
 ﻿namespace NetEvolve.ProjectBuilders.Tests.Unit.Models;
 
 using System.Threading.Tasks;
+using NetEvolve.ProjectBuilders.Abstractions;
 using NetEvolve.ProjectBuilders.Models;
 
 public class TargetFrameworkItemTests
@@ -46,16 +47,33 @@ public class TargetFrameworkItemTests
     }
 
     [Test]
-    public async Task SetValues_AppendsToExistingValues()
+    public async Task SetValues_ReplacesExistingValues()
     {
         // Arrange
         var item = new TargetFrameworkItem();
-        item.SetValue(TargetFramework.Net8);
+        item.SetValues([TargetFramework.Net8, TargetFramework.Net9]);
 
         // Act
-        item.SetValues([TargetFramework.Net9]);
+        item.SetValues([TargetFramework.Net9, TargetFramework.Net10]);
 
         // Assert
-        _ = await Assert.That(item.Values.Count).IsEqualTo(2);
+        _ = await Assert.That(((IPropertyGroupItem)item).GetValue()).IsEqualTo("net9.0;net10.0");
+    }
+
+    [Test]
+    public async Task SetValues_WithDuplicates_KeepsEachValueOnce()
+    {
+        // Arrange
+        var item = new TargetFrameworkItem();
+
+        // Act
+        item.SetValues([TargetFramework.Net9, TargetFramework.Net9]);
+
+        // Assert
+        using (Assert.Multiple())
+        {
+            _ = await Assert.That(item.Name).IsEqualTo("TargetFramework");
+            _ = await Assert.That(((IPropertyGroupItem)item).GetValue()).IsEqualTo("net9.0");
+        }
     }
 }

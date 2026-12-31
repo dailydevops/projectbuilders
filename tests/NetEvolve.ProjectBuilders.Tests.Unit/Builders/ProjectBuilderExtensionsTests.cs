@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using NetEvolve.ProjectBuilders.Abstractions;
 using NetEvolve.ProjectBuilders.Builders;
+using NetEvolve.ProjectBuilders.Models;
 
 public class ProjectBuilderExtensionsTests
 {
@@ -362,5 +363,64 @@ public class ProjectBuilderExtensionsTests
         await builder.CreateAsync(cancellationToken);
 
         return await File.ReadAllTextAsync(builder.FullPath, cancellationToken);
+    }
+
+    [Test]
+    [Arguments("single")]
+    [Arguments("multiple")]
+    [Arguments("defaults")]
+    public async Task WithTargetFrameworks_AfterPreviousSetting_ReplacesExistingValue(
+        string previous,
+        CancellationToken cancellationToken = default
+    )
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        // Arrange
+        await using var directory = new TemporaryDirectoryBuilder();
+        await directory.CreateAsync(cancellationToken: cancellationToken);
+        await using var builder = new ProjectBuilder(directory, Constants.CSharpProjectFileName);
+        _ = previous switch
+        {
+            "single" => builder.WithTargetFramework(TargetFramework.Net8),
+            "multiple" => builder.WithTargetFrameworks(TargetFramework.Net8, TargetFramework.Net9),
+            _ => builder.WithDefaults(),
+        };
+
+        // Act
+        _ = builder.WithTargetFrameworks(TargetFramework.Net9, TargetFramework.Net10);
+        await builder.CreateAsync(cancellationToken: cancellationToken);
+
+        // Assert
+        var xml = await File.ReadAllTextAsync(builder.FullPath, cancellationToken);
+        using (Assert.Multiple())
+        {
+            _ = await Assert.That(xml).Contains("<TargetFrameworks>net9.0;net10.0</TargetFrameworks>");
+            _ = await Assert.That(xml).DoesNotContain("<TargetFramework>");
+        }
+    }
+
+    [Test]
+    public async Task WithTargetFrameworks_WithSingleValueAfterMultiple_WritesTargetFramework(
+        CancellationToken cancellationToken = default
+    )
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        // Arrange
+        await using var directory = new TemporaryDirectoryBuilder();
+        await directory.CreateAsync(cancellationToken: cancellationToken);
+        await using var builder = new ProjectBuilder(directory, Constants.CSharpProjectFileName);
+        _ = builder.WithTargetFrameworks(TargetFramework.Net8, TargetFramework.Net9);
+
+        // Act
+        _ = builder.WithTargetFrameworks(TargetFramework.Net10);
+        await builder.CreateAsync(cancellationToken: cancellationToken);
+
+        // Assert
+        var xml = await File.ReadAllTextAsync(builder.FullPath, cancellationToken);
+        using (Assert.Multiple())
+        {
+            _ = await Assert.That(xml).Contains("<TargetFramework>net10.0</TargetFramework>");
+            _ = await Assert.That(xml).DoesNotContain("<TargetFrameworks>");
+        }
     }
 }
