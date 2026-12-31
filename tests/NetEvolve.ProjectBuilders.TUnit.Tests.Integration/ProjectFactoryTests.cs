@@ -149,6 +149,46 @@ public class ProjectFactoryTests(TemporaryDirectory directory)
     }
 
     [Test]
+    public async Task BuildAsync_SecondBuild_DoesNotReportWarningsOfFirstBuild(
+        CancellationToken cancellationToken = default
+    )
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var subdirectory = directory.CreateDirectory(nameof(BuildAsync_SecondBuild_DoesNotReportWarningsOfFirstBuild));
+        await subdirectory.CreateAsync(cancellationToken);
+        await File.WriteAllTextAsync(
+            subdirectory.GetFilePath("Directory.Build.targets"),
+            """
+            <Project>
+              <Target Name="PrintWarning" BeforeTargets="Build" Condition="'$(PrintWarning)' == 'true'">
+                <Warning Code="NEP0002" Text="synthetic warning" />
+              </Target>
+            </Project>
+            """,
+            cancellationToken
+        );
+        await using var factory = ProjectFactory.Create(directory: subdirectory);
+        _ = factory
+            .AddCSharpProject(projectBuilder => projectBuilder.WithTargetFramework(TargetFramework.Net8))
+            .AddGlobalJson(Constants.RuntimeSdkDefault, jsonBuilder =>
+                jsonBuilder.SetRollForward(RollForward.LatestMajor)
+            );
+
+        var first = await factory.BuildAsync(["-p:PrintWarning=true"], cancellationToken);
+        // The builders refuse to overwrite their files, so a second build needs them to be gone.
+        File.Delete(subdirectory.GetFilePath("test.csproj"));
+        File.Delete(subdirectory.GetFilePath("global.json"));
+        var second = await factory.BuildAsync(cancellationToken: cancellationToken);
+
+        using (Assert.Multiple())
+        {
+            _ = await Assert.That(first.HasWarning("NEP0002")).IsTrue();
+            _ = await Assert.That(second.HasWarning("NEP0002")).IsFalse();
+        }
+    }
+
+    [Test]
     public async Task BuildAsync_WithoutEnvironmentVariables_StillBuildsSuccessfully(
         CancellationToken cancellationToken = default
     )
