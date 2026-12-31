@@ -543,6 +543,45 @@ public class ProjectFactoryTests
         }
     }
 
+    [Test]
+    [Arguments("synthetic-token", "test.csproj : error synthetic-token NU1101: rejected", "error")]
+    [Arguments("synthetic-token", "test.csproj : warning synthetic-token NU1101: rejected", "warning")]
+    [Arguments("synthetic:token", "test.csproj : error synthetic:token NU1101: rejected", "error")]
+    [Arguments(" synthetic-token", "test.csproj : error synthetic-token NU1101: rejected", "error")]
+    [Arguments("error", "test.csproj : error error NU1101: rejected", "error")]
+    public async Task EnrichSarifResults_WithSensitiveValueAfterSeverity_KeepsLevel(
+        string value,
+        string outputLine,
+        string expectedLevel
+    )
+    {
+        await using var factory = ProjectFactory.Create();
+        var projectFactory = (ProjectFactory)factory;
+        _ = factory.AddEnvironmentVariable("TOKEN", value);
+        projectFactory._output.Add(outputLine);
+        var sarif = new OutputFile { Runs = [] };
+
+        projectFactory.EnrichSarifResults(sarif);
+
+        _ = await Assert.That(sarif.Results[0].Level).IsEqualTo(expectedLevel);
+    }
+
+    [Test]
+    public async Task EnrichSarifResults_WithRuleIdsMaskedAlike_KeepsDistinctResults()
+    {
+        await using var factory = ProjectFactory.Create();
+        var projectFactory = (ProjectFactory)factory;
+        _ = factory.AddEnvironmentVariable("FIRST", "NU1101").AddEnvironmentVariable("SECOND", "NU1102");
+        projectFactory._output.Add("test.csproj : error NU1101: first");
+        projectFactory._output.Add("test.csproj : error NU1102: second");
+        projectFactory._output.Add("test.csproj : error NU1102: second");
+        var sarif = new OutputFile { Runs = [] };
+
+        projectFactory.EnrichSarifResults(sarif);
+
+        _ = await Assert.That(sarif.Results.Select(x => x.Message!.Text!)).IsEquivalentTo([" first", " second"]);
+    }
+
     private static void Track(IProjectFactory factory, string method, string line) =>
         typeof(ProjectFactory)
             .GetMethod(method, BindingFlags.Instance | BindingFlags.NonPublic)!

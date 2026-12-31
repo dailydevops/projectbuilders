@@ -85,6 +85,7 @@ public sealed partial class ProjectFactory : IProjectFactory
     /// <inheritdoc cref="IProjectFactory.DirectoryBuilder" />
     public ISubdirectoryBuilder DirectoryBuilder => _tempDirectory;
 
+    private static readonly string[] Severities = ["error", "warning"];
     private static readonly string[] NewLineSeparator = ["\r\n", "\r", "\n"];
 
     internal ProjectFactory(
@@ -377,6 +378,7 @@ public sealed partial class ProjectFactory : IProjectFactory
             )
             .ToArray();
         var filteredResults = new List<OutputRunResult>();
+        var knownRules = new HashSet<(string RuleId, string Level)>();
 
         foreach (var outputLine in outputLines)
         {
@@ -401,7 +403,16 @@ public sealed partial class ProjectFactory : IProjectFactory
             if (ruleLevel is not ("error" or "warning"))
             {
                 var prefix = MaskSensitiveValues(outputLine, 0, match.Index);
-                ruleLevel = prefix[(prefix.AsSpan().LastIndexOf(':') + 1)..].Trim();
+                var maskedLevel = prefix[(prefix.AsSpan().LastIndexOf(':') + 1)..].Trim();
+
+                // A sensitive value behind the severity must not become part of the level.
+                ruleLevel = TryGetSeverity(ruleLevel) ?? TryGetSeverity(maskedLevel) ?? maskedLevel;
+            }
+
+            // Compare the unmasked rule id, different rule ids can be masked to the same text.
+            if (!knownRules.Add((match.Value, ruleLevel)))
+            {
+                continue;
             }
 
             filteredResults.Add(
@@ -414,8 +425,24 @@ public sealed partial class ProjectFactory : IProjectFactory
             );
         }
 
-        var distinctRules = filteredResults.DistinctBy(x => new { x.RuleId, x.Level }).ToList();
-        sarif.Runs.Add(new OutputRun { Results = distinctRules });
+        sarif.Runs.Add(new OutputRun { Results = filteredResults });
+    }
+
+    // Returns "error" or "warning", if the text starts with that word.
+    private static string? TryGetSeverity(string text)
+    {
+        foreach (var severity in Severities)
+        {
+            if (
+                text.StartsWith(severity, StringComparison.Ordinal)
+                && (text.Length == severity.Length || !char.IsLetter(text[severity.Length]))
+            )
+            {
+                return severity;
+            }
+        }
+
+        return null;
     }
 
     /// <inheritdoc cref="IAsyncDisposable.DisposeAsync"/>
