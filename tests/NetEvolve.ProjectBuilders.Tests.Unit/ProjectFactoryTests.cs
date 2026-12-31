@@ -474,6 +474,27 @@ public class ProjectFactoryTests
     }
 
     [Test]
+    [Arguments("abcdef", "***")]
+    [Arguments("x abcdef y", "x *** y")]
+    [Arguments("abcdefgh", "***")]
+    [Arguments("zzzzz", "***")]
+    [Arguments("abcdcdef", "******")]
+    public async Task TrackOutput_WithOverlappingSensitiveValues_LeavesNoFragment(string line, string expected)
+    {
+        var logger = new ListLogger();
+        await using var factory = ProjectFactory.Create(logger: logger);
+        _ = factory
+            .AddEnvironmentVariable("FIRST", "abcd")
+            .AddEnvironmentVariable("SECOND", "cdef")
+            .AddEnvironmentVariable("THIRD", "efgh")
+            .AddEnvironmentVariable("REPEATED", "zzz");
+
+        Track(factory, "TrackStandardOutput", line);
+
+        _ = await Assert.That(logger.Messages).IsEquivalentTo([expected]);
+    }
+
+    [Test]
     public async Task EnrichSarifResults_WithEnvironmentVariableInOutput_MasksLevelAndMessage()
     {
         await using var factory = ProjectFactory.Create();

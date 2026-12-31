@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -451,11 +452,53 @@ public sealed partial class ProjectFactory : IProjectFactory
         AppendOutput(message);
     }
 
-    // Longest first, so a value which contains another one does not leave a remainder behind.
-    private string MaskSensitiveValues(string text) =>
-        _sensitiveValues
-            .OrderByDescending(x => x.Length)
-            .Aggregate(text, (current, value) => current.Replace(value, "***", StringComparison.Ordinal));
+    // All occurrences are located in the unmodified text, so overlapping values do not leave a remainder behind.
+    private string MaskSensitiveValues(string text)
+    {
+        var ranges = new List<(int Start, int End)>();
+
+        foreach (var value in _sensitiveValues)
+        {
+            for (
+                var index = text.IndexOf(value, StringComparison.Ordinal);
+                index >= 0;
+                index = text.IndexOf(value, index + 1, StringComparison.Ordinal)
+            )
+            {
+                ranges.Add((index, index + value.Length));
+            }
+        }
+
+        if (ranges.Count == 0)
+        {
+            return text;
+        }
+
+        ranges.Sort();
+
+        var result = new StringBuilder();
+        var (start, end) = ranges[0];
+        var copied = 0;
+
+        foreach (var range in ranges)
+        {
+            if (range.Start < end)
+            {
+                end = Math.Max(end, range.End);
+                continue;
+            }
+
+            _ = result.Append(text, copied, start - copied).Append("***");
+            copied = end;
+            (start, end) = range;
+        }
+
+        return result
+            .Append(text, copied, start - copied)
+            .Append("***")
+            .Append(text, end, text.Length - end)
+            .ToString();
+    }
 
     // CliWrap invokes the stdout and stderr delegates concurrently.
     private void AppendOutput(string message)
