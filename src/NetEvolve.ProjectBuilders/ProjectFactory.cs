@@ -68,7 +68,7 @@ public sealed partial class ProjectFactory : IProjectFactory
         { "DOTNET_SKIP_FIRST_TIME_EXPERIENCE", "true" },
     };
 
-    // Never cleared, because _output can still hold lines with a value which was overwritten since.
+    // Never cleared, because the output can still contain a value which was overwritten since.
     private readonly HashSet<string> _sensitiveValues = new(StringComparer.Ordinal);
 
     internal Dictionary<string, string?> EnvironmentVariables { get; init; }
@@ -210,6 +210,9 @@ public sealed partial class ProjectFactory : IProjectFactory
         }
 
         cancellationToken.ThrowIfCancellationRequested();
+
+        // The result must only be enriched with the output of this build.
+        _output.Clear();
 
         // Create temporary directory for testing
         await _tempDirectory.CreateAsync(cancellationToken).ConfigureAwait(false);
