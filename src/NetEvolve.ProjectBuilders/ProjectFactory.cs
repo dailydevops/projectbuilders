@@ -56,6 +56,7 @@ public sealed partial class ProjectFactory : IProjectFactory
     private readonly ILogger<ProjectFactory> _logger;
     private readonly ITestPackageBuilder? _testPackageBuilder;
     private readonly ISubdirectoryBuilder _tempDirectory;
+    private readonly bool _ownsDirectory;
     private bool _disposedValue;
     internal readonly List<string> _output;
 
@@ -94,6 +95,7 @@ public sealed partial class ProjectFactory : IProjectFactory
         _logger = logger ?? NullLogger<ProjectFactory>.Instance;
         _testPackageBuilder = testPackageBuilder;
         _tempDirectory = directory ?? new TemporaryDirectoryBuilder();
+        _ownsDirectory = directory is null;
         _output = [];
 
         EnvironmentVariables = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
@@ -116,7 +118,8 @@ public sealed partial class ProjectFactory : IProjectFactory
     /// The test package builder to use.
     /// </param>
     /// <param name="directory">
-    /// The directory builder to use.
+    /// The directory builder to use. A provided directory stays owned by the caller and is not disposed by the
+    /// factory. If not provided, the factory creates a temporary directory and deletes it when it is disposed.
     /// </param>
     /// <param name="logger">
     /// The logger to use. If not provided, a <see cref="NullLogger{T}"/> will be used.
@@ -418,6 +421,11 @@ public sealed partial class ProjectFactory : IProjectFactory
                 await Parallel
                     .ForEachAsync(ObjectBuilders, async (file, _) => await file.DisposeAsync().ConfigureAwait(false))
                     .ConfigureAwait(false);
+
+                if (_ownsDirectory)
+                {
+                    await _tempDirectory.DisposeAsync().ConfigureAwait(false);
+                }
             }
 
             _disposedValue = true;

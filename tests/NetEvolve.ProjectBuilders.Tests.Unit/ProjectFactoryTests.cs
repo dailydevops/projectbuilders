@@ -190,6 +190,34 @@ public class ProjectFactoryTests
     }
 
     [Test]
+    public async Task DisposeAsync_WithDefaultDirectory_RemovesDirectory(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var factory = ProjectFactory.Create();
+        await factory.DirectoryBuilder.CreateAsync(cancellationToken);
+        var path = factory.DirectoryBuilder.FullPath;
+
+        await factory.DisposeAsync();
+
+        _ = await Assert.That(Directory.Exists(path)).IsFalse();
+    }
+
+    [Test]
+    public async Task DisposeAsync_WithProvidedDirectory_KeepsDirectory(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        await using var directory = new TemporaryDirectoryBuilder();
+        var factory = ProjectFactory.Create(directory: directory);
+        await directory.CreateAsync(cancellationToken);
+
+        await factory.DisposeAsync();
+
+        _ = await Assert.That(Directory.Exists(directory.FullPath)).IsTrue();
+    }
+
+    [Test]
     public async Task RulesFilter_MatchesNuGetRuleId()
     {
         var match = ProjectFactory.RulesFilter().Match("warning NU1605: some message");

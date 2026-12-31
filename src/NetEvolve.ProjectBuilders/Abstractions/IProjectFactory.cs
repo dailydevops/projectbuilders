@@ -193,6 +193,7 @@ public interface IProjectFactory : IAsyncDisposable
     /// This directory serves as the root for all project files, configuration files, and other
     /// outputs created during the project building process. It's automatically created when the
     /// first file is created and cleaned up when the factory is disposed.
+    /// A directory passed to the factory by the caller is not cleaned up by the factory.
     /// </para>
     /// <para>
     /// Direct access to the directory builder allows advanced scenarios where custom files need
