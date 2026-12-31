@@ -80,37 +80,25 @@ internal sealed class TemporaryDirectoryBuilder : ITemporaryDirectoryBuilder
     }
 
     /// <inheritdoc cref="IAsyncDisposable.DisposeAsync"/>
-    public ValueTask DisposeAsync() => DisposeAsync(true);
-
-    private async ValueTask DisposeAsync(bool disposing)
+    public ValueTask DisposeAsync()
     {
         if (!_disposedValue)
         {
-            if (disposing)
+            try
             {
-                await DeleteDiretoryAsync(_directory).ConfigureAwait(false);
+                // Removes symbolic links without following them. Do not enumerate and recurse manually,
+                // that would follow links and delete content outside of this directory.
+                _directory.Delete(true);
+            }
+            catch
+            {
+                // Ignore, because we are using this while testing.
             }
 
             _disposedValue = true;
         }
-    }
 
-    private static async ValueTask DeleteDiretoryAsync(DirectoryInfo directory)
-    {
-        try
-        {
-            await Parallel
-                .ForEachAsync(directory.EnumerateDirectories("*", SearchOption.TopDirectoryOnly), async (dir, _) =>
-                    await DeleteDiretoryAsync(dir).ConfigureAwait(false)
-                )
-                .ConfigureAwait(false);
-
-            directory.Delete(true);
-        }
-        catch
-        {
-            // Ignore, because we are using this while testing.
-        }
+        return ValueTask.CompletedTask;
     }
 
     /// <inheritdoc cref="IObjectBuilder.CreateAsync(CancellationToken)"/>
