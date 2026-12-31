@@ -186,6 +186,39 @@ public class ProjectFactoryTests(TemporaryDirectory directory)
     }
 
     [Test]
+    public async Task BuildAsync_SecondBuildFailsBeforeCompile_DoesNotReportDiagnosticsOfFirstBuild(
+        CancellationToken cancellationToken = default
+    )
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var subdirectory = directory.CreateDirectory(
+            nameof(BuildAsync_SecondBuildFailsBeforeCompile_DoesNotReportDiagnosticsOfFirstBuild)
+        );
+        await subdirectory.CreateAsync(cancellationToken);
+        await using var factory = ProjectFactory.Create(directory: subdirectory);
+        _ = factory
+            .AddCSharpProject(projectBuilder =>
+                projectBuilder
+                    .WithTargetFramework(TargetFramework.Net8)
+                    .AddCSharpFile("Sample.cs", "#warning synthetic\npublic class Sample { }")
+            )
+            .AddGlobalJson(Constants.RuntimeSdkDefault, jsonBuilder =>
+                jsonBuilder.SetRollForward(RollForward.LatestMajor)
+            );
+
+        var first = await factory.BuildAsync(cancellationToken: cancellationToken);
+        var second = await factory.BuildAsync(["-t:DoesNotExist"], cancellationToken);
+
+        using (Assert.Multiple())
+        {
+            _ = await Assert.That(first.HasWarning("CS1030")).IsTrue();
+            _ = await Assert.That(second.HasWarning("CS1030")).IsFalse();
+            _ = await Assert.That(second.HasErrors()).IsTrue();
+        }
+    }
+
+    [Test]
     public async Task BuildAsync_SecondBuild_OverwritesOnlyGeneratedFiles(CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
