@@ -2,11 +2,14 @@
 
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using NetEvolve.Extensions.TUnit.Logging;
 using NetEvolve.ProjectBuilders;
+using NetEvolve.ProjectBuilders.Abstractions;
 using NetEvolve.ProjectBuilders.Builders;
 using NetEvolve.ProjectBuilders.Models;
 
@@ -119,6 +122,93 @@ public class ProjectFactoryTests(TemporaryDirectory directory)
                 .That(logger.Messages)
                 .DoesNotContain(x => x.Contains("synthetic-secret-value", StringComparison.Ordinal));
         }
+    }
+
+    [Test]
+    public async Task BuildAsync_ProjectReference_PassesLookupPathsToTestPackageBuilder(
+        CancellationToken cancellationToken = default
+    )
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var subdirectory = directory.CreateDirectory(
+            nameof(BuildAsync_ProjectReference_PassesLookupPathsToTestPackageBuilder)
+        );
+        var referencedDirectory = directory.CreateDirectory("ReferencedProject");
+        await referencedDirectory.CreateAsync(cancellationToken);
+        var referencedProject = referencedDirectory.GetFilePath("Referenced.csproj");
+        await File.WriteAllTextAsync(
+            referencedProject,
+            """<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>""",
+            cancellationToken
+        );
+        await using var testPackageBuilder = new RecordingTestPackageBuilder();
+        await using var factory = ProjectFactory.Create(testPackageBuilder, subdirectory);
+
+        _ = await factory
+            .AddCSharpProject(projectBuilder => projectBuilder.WithDefaults().AddProjectReference(referencedProject))
+            .AddGlobalJson(Constants.RuntimeSdkDefault, jsonBuilder =>
+                jsonBuilder.SetRollForward(RollForward.LatestMajor)
+            )
+            .BuildAsync(cancellationToken: cancellationToken);
+
+        using (Assert.Multiple())
+        {
+            _ = await Assert.That(testPackageBuilder.PackagePaths).Contains(referencedProject);
+            _ = await Assert.That(testPackageBuilder.CreateCalls).IsEqualTo(1);
+        }
+    }
+
+    [Test]
+    public async Task BuildAsync_WithoutReferences_DoesNotUseTestPackageBuilder(
+        CancellationToken cancellationToken = default
+    )
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var subdirectory = directory.CreateDirectory(nameof(BuildAsync_WithoutReferences_DoesNotUseTestPackageBuilder));
+        await using var testPackageBuilder = new RecordingTestPackageBuilder();
+        await using var factory = ProjectFactory.Create(testPackageBuilder, subdirectory);
+
+        _ = await factory
+            .AddCSharpProject(projectBuilder => projectBuilder.WithDefaults())
+            .AddGlobalJson(Constants.RuntimeSdkDefault, jsonBuilder =>
+                jsonBuilder.SetRollForward(RollForward.LatestMajor)
+            )
+            .BuildAsync(cancellationToken: cancellationToken);
+
+        using (Assert.Multiple())
+        {
+            _ = await Assert.That(testPackageBuilder.SetPackagePathsCalls).IsEqualTo(0);
+            _ = await Assert.That(testPackageBuilder.CreateCalls).IsEqualTo(0);
+        }
+    }
+
+    private sealed class RecordingTestPackageBuilder : ITestPackageBuilder
+    {
+        public List<string> PackagePaths { get; } = [];
+
+        public int SetPackagePathsCalls { get; private set; }
+
+        public int CreateCalls { get; private set; }
+
+        public string FullPath => string.Empty;
+
+        public void SetPackagePaths(string[] packagePaths)
+        {
+            SetPackagePathsCalls++;
+            PackagePaths.AddRange(packagePaths);
+        }
+
+        public ValueTask CreateAsync(CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            CreateCalls++;
+            return ValueTask.CompletedTask;
+        }
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
     private sealed class ListLogger : ILogger<ProjectFactory>

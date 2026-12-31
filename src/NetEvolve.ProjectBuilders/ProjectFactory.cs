@@ -226,7 +226,7 @@ public sealed partial class ProjectFactory : IProjectFactory
 
         var lookupPaths = ObjectBuilders
             .OfType<ProjectBuilder>()
-            .Select(x => x.ItemGroup.Items)
+            .SelectMany(x => x.ItemGroup.Items)
             .OfType<IReference>()
             .SelectMany(x => x.LookUpPaths)
             .Distinct()
