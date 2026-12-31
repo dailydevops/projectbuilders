@@ -386,18 +386,21 @@ public sealed partial class ProjectFactory : IProjectFactory
                 continue;
             }
 
-            var ruleId = match.Value.TrimEnd(':');
+            // Mask parts of the whole line, a sensitive value may span or contain the rule ID.
+            var ruleId = MaskSensitiveValues(outputLine, match.Index, match.Index + match.Length);
             var previousColonIndex = outputLine.AsSpan(0, match.Index).LastIndexOf(':');
             var ruleLevel = outputLine.Substring(previousColonIndex + 1, match.Index - previousColonIndex - 1).Trim();
 
             var message = MaskSensitiveValues(
-                outputLine[Math.Min(match.Index + match.Length + 1, outputLine.Length)..]
+                outputLine,
+                Math.Min(match.Index + match.Length + 1, outputLine.Length),
+                outputLine.Length
             );
 
             // The severity must survive masking, any other text in front of the rule ID must not leak.
             if (ruleLevel is not ("error" or "warning"))
             {
-                var prefix = MaskSensitiveValues(outputLine[..match.Index]);
+                var prefix = MaskSensitiveValues(outputLine, 0, match.Index);
                 ruleLevel = prefix[(prefix.AsSpan().LastIndexOf(':') + 1)..].Trim();
             }
 
@@ -452,8 +455,11 @@ public sealed partial class ProjectFactory : IProjectFactory
         AppendOutput(message);
     }
 
+    private string MaskSensitiveValues(string text) => MaskSensitiveValues(text, 0, text.Length);
+
+    // Returns the masked part of the text between from and to.
     // All occurrences are located in the unmodified text, so overlapping values do not leave a remainder behind.
-    private string MaskSensitiveValues(string text)
+    private string MaskSensitiveValues(string text, int from, int to)
     {
         var ranges = new List<(int Start, int End)>();
 
@@ -465,20 +471,23 @@ public sealed partial class ProjectFactory : IProjectFactory
                 index = text.IndexOf(value, index + 1, StringComparison.Ordinal)
             )
             {
-                ranges.Add((index, index + value.Length));
+                if (index < to && index + value.Length > from)
+                {
+                    ranges.Add((Math.Max(index, from), Math.Min(index + value.Length, to)));
+                }
             }
         }
 
         if (ranges.Count == 0)
         {
-            return text;
+            return text[from..to];
         }
 
         ranges.Sort();
 
         var result = new StringBuilder();
         var (start, end) = ranges[0];
-        var copied = 0;
+        var copied = from;
 
         foreach (var range in ranges)
         {
@@ -493,11 +502,7 @@ public sealed partial class ProjectFactory : IProjectFactory
             (start, end) = range;
         }
 
-        return result
-            .Append(text, copied, start - copied)
-            .Append("***")
-            .Append(text, end, text.Length - end)
-            .ToString();
+        return result.Append(text, copied, start - copied).Append("***").Append(text, end, to - end).ToString();
     }
 
     // CliWrap invokes the stdout and stderr delegates concurrently.

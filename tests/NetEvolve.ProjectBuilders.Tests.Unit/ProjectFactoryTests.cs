@@ -514,6 +514,35 @@ public class ProjectFactoryTests
         }
     }
 
+    [Test]
+    [Arguments("NU1101: synthetic-tail", "test.csproj : error NU1101: synthetic-tail rejected", "***", "*** rejected")]
+    [Arguments("1101: synthetic-tail", "test.csproj : error NU1101: synthetic-tail rejected", "NU***", "*** rejected")]
+    [Arguments("synthetic-head NU11", "synthetic-head NU1101: rejected", "***01", " rejected")]
+    [Arguments("synthetic-NU1101-key", "test.csproj : error synthetic-NU1101-key: rejected", "***", "***: rejected")]
+    [Arguments("NU1101", "test.csproj : error NU1101: rejected NU1101", "***", " rejected ***")]
+    public async Task EnrichSarifResults_WithSensitiveValueAtRuleId_LeavesNoFragment(
+        string value,
+        string outputLine,
+        string expectedRuleId,
+        string expectedMessage
+    )
+    {
+        await using var factory = ProjectFactory.Create();
+        var projectFactory = (ProjectFactory)factory;
+        _ = factory.AddEnvironmentVariable("TOKEN", value);
+        projectFactory._output.Add(outputLine);
+        var sarif = new OutputFile { Runs = [] };
+
+        projectFactory.EnrichSarifResults(sarif);
+
+        using (Assert.Multiple())
+        {
+            _ = await Assert.That(sarif.Results[0].RuleId).IsEqualTo(expectedRuleId);
+            _ = await Assert.That(sarif.Results[0].Message?.Text).IsEqualTo(expectedMessage);
+            _ = await Assert.That(sarif.Results[0].Level).DoesNotContain("synthetic");
+        }
+    }
+
     private static void Track(IProjectFactory factory, string method, string line) =>
         typeof(ProjectFactory)
             .GetMethod(method, BindingFlags.Instance | BindingFlags.NonPublic)!
