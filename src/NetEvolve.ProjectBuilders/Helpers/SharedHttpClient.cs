@@ -122,6 +122,12 @@ internal static class SharedHttpClient
                             delay = delta;
                         }
 
+                        // A date in the past means "retry now"; Task.Delay rejects negative values.
+                        if (delay < TimeSpan.Zero)
+                        {
+                            delay = TimeSpan.Zero;
+                        }
+
                         result.Dispose();
                     }
                     else

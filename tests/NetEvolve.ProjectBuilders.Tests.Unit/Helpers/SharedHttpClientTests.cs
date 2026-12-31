@@ -347,6 +347,37 @@ public class SharedHttpClientTests
         }
     }
 
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task SendAsync_RetryAfterResolvesToNegativeDelay_RetriesImmediately(bool useDate)
+    {
+        using var cts = new CancellationTokenSource();
+        using var inner = new StubHandler(
+            (attempt, _) =>
+            {
+                var message = new HttpResponseMessage(
+                    attempt < 2 ? HttpStatusCode.ServiceUnavailable : HttpStatusCode.OK
+                );
+                message.Headers.RetryAfter = useDate
+                    ? new RetryConditionHeaderValue(DateTimeOffset.UtcNow.AddSeconds(-30))
+                    : new RetryConditionHeaderValue(TimeSpan.FromSeconds(-30));
+                return message;
+            }
+        );
+        using var retryHandler = new SharedHttpClient.HttpRetryMessageHandler(inner);
+        using var invoker = new HttpMessageInvoker(retryHandler);
+        using var request = new HttpRequestMessage(HttpMethod.Get, "http://localhost/");
+
+        using var response = await invoker.SendAsync(request, cts.Token);
+
+        using (Assert.Multiple())
+        {
+            _ = await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK);
+            _ = await Assert.That(inner.CallCount).IsEqualTo(2);
+        }
+    }
+
     private static HttpListener StartListener(Action<HttpListenerContext> handler, out string prefix)
     {
         var port = GetFreePort();
