@@ -112,6 +112,8 @@ public interface IProjectFactory : IAsyncDisposable
     /// <para>
     /// All registered builders are created when <see cref="BuildAsync(string[], CancellationToken)"/> is called.
     /// Attempting to add the same builder instance twice throws an exception.
+    /// A factory supports only one built-in project (C# or VB.NET) and only one built-in global.json,
+    /// because they share the factory directory.
     /// </para>
     /// </remarks>
     /// <typeparam name="TInterface">
@@ -131,7 +133,8 @@ public interface IProjectFactory : IAsyncDisposable
     /// Thrown when <paramref name="builder"/> is <see langword="null"/>.
     /// </exception>
     /// <exception cref="ArgumentException">
-    /// Thrown when the builder instance has already been registered.
+    /// Thrown when the builder instance has already been registered, or when the factory already
+    /// contains a built-in project or global.json of the same kind.
     /// </exception>
     TInterface AddFileBuilder<TInterface, TImplementation>(TImplementation builder)
         where TInterface : IFileBuilder

@@ -172,10 +172,23 @@ public sealed partial class ProjectFactory : IProjectFactory
     {
         ArgumentNullException.ThrowIfNull(builder);
 
-        if (!ObjectBuilders.Add(builder))
+        if (ObjectBuilders.Contains(builder))
         {
             throw new ArgumentException("`builder` already registered.", nameof(builder));
         }
+
+        // Both write into the factory directory, and `dotnet restore` accepts only one project file there.
+        if (builder is ProjectBuilder && ObjectBuilders.OfType<ProjectBuilder>().Any())
+        {
+            throw new ArgumentException("A factory supports only one project.", nameof(builder));
+        }
+
+        if (builder is GlobalJsonBuilder && ObjectBuilders.OfType<GlobalJsonBuilder>().Any())
+        {
+            throw new ArgumentException("A factory supports only one global.json.", nameof(builder));
+        }
+
+        _ = ObjectBuilders.Add(builder);
 
         return builder;
     }

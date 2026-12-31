@@ -46,6 +46,9 @@ public static class ProjectFactoryExtensions
     /// <exception cref="ArgumentNullException">
     /// Thrown when <paramref name="factory"/> is <see langword="null"/>.
     /// </exception>
+    /// <exception cref="ArgumentException">
+    /// Thrown when the factory already contains a C# or VB.NET project. A factory supports only one project.
+    /// </exception>
     /// <example>
     /// <code>
     /// factory.AddCSharpProject(pb => pb
@@ -104,7 +107,8 @@ public static class ProjectFactoryExtensions
     /// Thrown when <paramref name="factory"/> or <paramref name="runtimeVersion"/> is <see langword="null"/>.
     /// </exception>
     /// <exception cref="ArgumentException">
-    /// Thrown when <paramref name="runtimeVersion"/> is empty or contains only whitespace.
+    /// Thrown when <paramref name="runtimeVersion"/> is empty or contains only whitespace,
+    /// or when the factory already contains a global.json file. A factory supports only one.
     /// </exception>
     /// <example>
     /// <code>
@@ -157,6 +161,9 @@ public static class ProjectFactoryExtensions
     /// </returns>
     /// <exception cref="ArgumentNullException">
     /// Thrown when <paramref name="factory"/> is <see langword="null"/>.
+    /// </exception>
+    /// <exception cref="ArgumentException">
+    /// Thrown when the factory already contains a C# or VB.NET project. A factory supports only one project.
     /// </exception>
     /// <example>
     /// <code>
