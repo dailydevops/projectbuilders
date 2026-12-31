@@ -176,15 +176,51 @@ public class ProjectFactoryTests(TemporaryDirectory directory)
             );
 
         var first = await factory.BuildAsync(["-p:PrintWarning=true"], cancellationToken);
-        // The builders refuse to overwrite their files, so a second build needs them to be gone.
-        File.Delete(subdirectory.GetFilePath("test.csproj"));
-        File.Delete(subdirectory.GetFilePath("global.json"));
         var second = await factory.BuildAsync(cancellationToken: cancellationToken);
 
         using (Assert.Multiple())
         {
             _ = await Assert.That(first.HasWarning("NEP0002")).IsTrue();
             _ = await Assert.That(second.HasWarning("NEP0002")).IsFalse();
+        }
+    }
+
+    [Test]
+    public async Task BuildAsync_SecondBuild_OverwritesOnlyGeneratedFiles(CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var subdirectory = directory.CreateDirectory(nameof(BuildAsync_SecondBuild_OverwritesOnlyGeneratedFiles));
+        await subdirectory.CreateAsync(cancellationToken);
+        var callerFile = subdirectory.GetFilePath("Directory.Build.props");
+        await File.WriteAllTextAsync(callerFile, "<Project />", cancellationToken);
+        await using var factory = ProjectFactory.Create(directory: subdirectory);
+        IProjectBuilder? project = null;
+        _ = factory
+            .AddCSharpProject(projectBuilder =>
+            {
+                project = projectBuilder.WithTargetFramework(TargetFramework.Net8);
+                project.AddCSharpFile("Sample.cs", "public class Sample { }");
+            })
+            .AddGlobalJson(Constants.RuntimeSdkDefault, jsonBuilder =>
+                jsonBuilder.SetRollForward(RollForward.LatestMajor)
+            );
+
+        var first = await factory.BuildAsync(cancellationToken: cancellationToken);
+        _ = project!.WithNullable(NullableOptions.Enable);
+        var second = await factory.BuildAsync(cancellationToken: cancellationToken);
+
+        using (Assert.Multiple())
+        {
+            _ = await Assert.That(first.HasErrors()).IsFalse();
+            _ = await Assert.That(second.HasErrors()).IsFalse();
+            _ = await Assert
+                .That(await File.ReadAllTextAsync(subdirectory.GetFilePath("test.csproj"), cancellationToken))
+                .Contains("<Nullable>");
+            _ = await Assert.That(await File.ReadAllTextAsync(callerFile, cancellationToken)).IsEqualTo("<Project />");
+            _ = await Assert
+                .That(await File.ReadAllTextAsync(subdirectory.GetFilePath("Sample.cs"), cancellationToken))
+                .IsEqualTo("public class Sample { }");
         }
     }
 
