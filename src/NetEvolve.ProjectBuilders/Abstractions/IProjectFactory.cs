@@ -63,6 +63,11 @@ public interface IProjectFactory : IAsyncDisposable
     /// Some variables are pre-configured for test execution (CI, DOTNET_CLI_TELEMETRY_OPTOUT, etc.)
     /// and can be overridden with this method.
     /// </para>
+    /// <para>
+    /// Values set through this method are replaced with <c>***</c> wherever the output of the dotnet commands
+    /// is logged or copied into the build result, except for the built-in defaults. The replacement is textual,
+    /// so a short or common value also masks unrelated matches.
+    /// </para>
     /// </remarks>
     /// <param name="name">
     /// The name of the environment variable. Must not be <see langword="null"/> or whitespace.

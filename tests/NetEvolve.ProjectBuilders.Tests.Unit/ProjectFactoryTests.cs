@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
 using NetEvolve.ProjectBuilders;
 using NetEvolve.ProjectBuilders.Abstractions;
 using NetEvolve.ProjectBuilders.Builders;
@@ -349,5 +350,67 @@ public class ProjectFactoryTests
         );
 
         _ = await Assert.That(projectFactory._output.Count).IsEqualTo(2 * perThread);
+    }
+
+    [Test]
+    public async Task TrackOutput_WithEnvironmentVariables_LogsMaskedValues()
+    {
+        var logger = new ListLogger();
+        await using var factory = ProjectFactory.Create(logger: logger);
+        _ = factory
+            .AddEnvironmentVariable("SHORT", "synthetic")
+            .AddEnvironmentVariable("LONG", "synthetic-token")
+            .AddEnvironmentVariable("MULTILINE", "line-one\nline-two")
+            .AddEnvironmentVariable("ROTATED", "old-value")
+            .AddEnvironmentVariable("ROTATED", "new-value")
+            .AddEnvironmentVariable("DOTNET_NOLOGO", "true");
+
+        Track(factory, "TrackStandardOutput", "a synthetic-token b synthetic true");
+        Track(factory, "TrackErrorOutput", "  line-two old-value new-value");
+
+        _ = await Assert.That(logger.Messages).IsEquivalentTo(["a *** b *** true", "  *** *** ***"]);
+    }
+
+    [Test]
+    public async Task EnrichSarifResults_WithEnvironmentVariableInOutput_MasksLevelAndMessage()
+    {
+        await using var factory = ProjectFactory.Create();
+        var projectFactory = (ProjectFactory)factory;
+        _ = factory.AddEnvironmentVariable("TOKEN", "synthetic-token").AddEnvironmentVariable("WORD", "error");
+        projectFactory._output.Add("test.csproj : error NU1101: feed rejected synthetic-token.");
+        projectFactory._output.Add("synthetic-token NU1102: no severity");
+        var sarif = new OutputFile { Runs = [] };
+
+        projectFactory.EnrichSarifResults(sarif);
+
+        using (Assert.Multiple())
+        {
+            _ = await Assert.That(sarif.Results[0].Level).IsEqualTo("error");
+            _ = await Assert.That(sarif.Results[0].Message?.Text).IsEqualTo(" feed rejected ***.");
+            _ = await Assert.That(sarif.Results[1].Level).IsEqualTo("***");
+        }
+    }
+
+    private static void Track(IProjectFactory factory, string method, string line) =>
+        typeof(ProjectFactory)
+            .GetMethod(method, BindingFlags.Instance | BindingFlags.NonPublic)!
+            .CreateDelegate<Action<string>>(factory)(line);
+
+    private sealed class ListLogger : ILogger<ProjectFactory>
+    {
+        public List<string> Messages { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            LogLevel logLevel,
+            EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter
+        ) => Messages.Add(formatter(state, exception));
     }
 }
