@@ -17,6 +17,40 @@ using NetEvolve.ProjectBuilders.Models;
 public class ProjectFactoryTests(TemporaryDirectory directory)
 {
     [Test]
+    public async Task BuildAsync_MissingPackage_ReportsNU1101(CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        await using var factory = ProjectFactory.Create();
+        _ = factory.AddCSharpProject(pb =>
+        {
+            _ = pb.WithDefaults().AddPackageReference("Missing.Package.Zz9", "1.0.0");
+            pb.AddCSharpFile("Program", "public static class Program { public static void Main() { } }");
+        });
+
+        var result = await factory.BuildAsync(cancellationToken: cancellationToken);
+
+        _ = await Assert.That(result.HasError("NU1101")).IsTrue();
+    }
+
+    [Test]
+    public async Task BuildAsync_SdkNotInstalled_ReportsError(CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        await using var factory = ProjectFactory.Create();
+        _ = factory.AddCSharpProject(pb => pb.WithDefaults()).AddGlobalJson("99.0.100");
+
+        var result = await factory.BuildAsync(cancellationToken: cancellationToken);
+
+        using (Assert.Multiple())
+        {
+            _ = await Assert.That(result.HasErrors()).IsTrue();
+            _ = await Assert.That(result.Results[0].Message?.Text).Contains("99.0.100");
+        }
+    }
+
+    [Test]
     public async Task BuildAsync_CSharpProject_Expected(CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();

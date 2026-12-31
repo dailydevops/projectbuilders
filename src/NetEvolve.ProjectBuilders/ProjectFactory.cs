@@ -195,15 +195,22 @@ public sealed partial class ProjectFactory : IProjectFactory
 
         LogProcessExitCode(Constants.CommandBuild, result.ExitCode);
 
-        var sarifBytes = await File.ReadAllBytesAsync(
-                _tempDirectory.GetFilePath(Constants.OutputFileName),
-                cancellationToken
-            )
-            .ConfigureAwait(false);
+        var sarifPath = _tempDirectory.GetFilePath(Constants.OutputFileName);
 
-        var sarif = JsonSerializer.Deserialize<OutputFile>(sarifBytes)!;
+        // A failed restore or SDK resolution stops the build before the compiler writes the SARIF file.
+        var isSarifMissing = result.ExitCode != 0 && !File.Exists(sarifPath);
+        var sarif = isSarifMissing
+            ? new OutputFile { Runs = [] }
+            : JsonSerializer.Deserialize<OutputFile>(
+                await File.ReadAllBytesAsync(sarifPath, cancellationToken).ConfigureAwait(false)
+            )!;
 
         EnrichSarifResults(sarif);
+
+        if (isSarifMissing)
+        {
+            AddBuildFailureIfNoError(sarif, result.ExitCode);
+        }
 
         if (!sarif.HasNoErrorsOrWarnings() && _logger.IsEnabled(LogLevel.Information))
         {
@@ -213,6 +220,34 @@ public sealed partial class ProjectFactory : IProjectFactory
         }
 
         return sarif;
+    }
+
+    // Failures without a known diagnostic code, e.g. a missing SDK, must not look like a successful build.
+    // Reads Runs instead of Results, because Results is cached on first access.
+    private void AddBuildFailureIfNoError(OutputFile sarif, int exitCode)
+    {
+        if (sarif.Runs.Exists(run => run.Results?.Exists(x => x.Level == "error") == true))
+        {
+            return;
+        }
+
+        var message =
+            $"`dotnet {Constants.CommandBuild}` failed with exit code {exitCode} without writing "
+            + $"`{Constants.OutputFileName}`.\n{string.Join('\n', _output)}";
+
+        sarif.Runs.Add(
+            new OutputRun
+            {
+                Results =
+                [
+                    new OutputRunResult
+                    {
+                        Level = "error",
+                        Message = new() { Text = message },
+                    },
+                ],
+            }
+        );
     }
 
     private async Task PrepareNuGetPackagesAsync(CancellationToken cancellationToken)
