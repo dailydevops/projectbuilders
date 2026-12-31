@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
@@ -45,6 +46,54 @@ public class ProjectFactoryTests
             _ = await Assert.That(ex).IsNotNull();
             _ = await Assert.That(ex.Message).IsNotNullOrWhiteSpace().And.EqualTo("No project builder were added.");
         }
+    }
+
+    [Test]
+    [Arguments("test.csproj")]
+    [Arguments("global.json")]
+    public async Task BuildAsync_FileSuppliedByCaller_IsNotOverwritten(
+        string fileName,
+        CancellationToken cancellationToken
+    )
+    {
+        await using var directory = new TemporaryDirectoryBuilder();
+        await directory.CreateAsync(cancellationToken);
+        var path = directory.GetFilePath(fileName);
+        await File.WriteAllTextAsync(path, "caller", cancellationToken);
+        await using var factory = ProjectFactory.Create(directory: directory);
+        _ = factory.AddCSharpProject().AddGlobalJson();
+
+        _ = await Assert.ThrowsAsync<ArgumentException>(async () =>
+            await factory.BuildAsync(cancellationToken: cancellationToken)
+        );
+        _ = await Assert.ThrowsAsync<ArgumentException>(async () =>
+            await factory.BuildAsync(cancellationToken: cancellationToken)
+        );
+
+        _ = await Assert.That(await File.ReadAllTextAsync(path, cancellationToken)).IsEqualTo("caller");
+    }
+
+    [Test]
+    public async Task CreateAsync_GeneratedFileReplacedByLink_DoesNotWriteThroughLink(
+        CancellationToken cancellationToken
+    )
+    {
+        Skip.When(OperatingSystem.IsWindows(), "Creating symbolic links requires elevated rights on Windows.");
+
+        await using var directory = new TemporaryDirectoryBuilder();
+        await using var outside = new TemporaryDirectoryBuilder();
+        await outside.CreateAsync(cancellationToken);
+        var target = outside.GetFilePath("caller.txt");
+        await File.WriteAllTextAsync(target, "caller", cancellationToken);
+        await using var builder = new ProjectBuilder(directory, Constants.CSharpProjectFileName);
+        await builder.CreateAsync(cancellationToken);
+        File.Delete(builder.FullPath);
+        _ = File.CreateSymbolicLink(builder.FullPath, target);
+
+        await builder.CreateAsync(cancellationToken);
+
+        _ = await Assert.That(await File.ReadAllTextAsync(target, cancellationToken)).IsEqualTo("caller");
+        _ = await Assert.That(new FileInfo(builder.FullPath).LinkTarget).IsNull();
     }
 
     [Test]
