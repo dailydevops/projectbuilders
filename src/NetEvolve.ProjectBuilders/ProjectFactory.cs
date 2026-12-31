@@ -381,7 +381,9 @@ public sealed partial class ProjectFactory : IProjectFactory
             var previousColonIndex = outputLine.AsSpan(0, match.Index).LastIndexOf(':');
             var ruleLevel = outputLine.Substring(previousColonIndex + 1, match.Index - previousColonIndex - 1).Trim();
 
-            var message = MaskSensitiveValues(outputLine[(match.Index + match.Length + 1)..]);
+            var message = MaskSensitiveValues(
+                outputLine[Math.Min(match.Index + match.Length + 1, outputLine.Length)..]
+            );
 
             // The severity must survive masking, any other text in front of the rule ID must not leak.
             if (ruleLevel is not ("error" or "warning"))

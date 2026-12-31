@@ -247,6 +247,27 @@ public class ProjectFactoryTests
     }
 
     [Test]
+    [Arguments("test.csproj : warning NU1701")]
+    [Arguments("test.csproj : warning NU1701:")]
+    public async Task EnrichSarifResults_RuleIdAtEndOfLine_AddsResultWithEmptyMessage(string outputLine)
+    {
+        await using var factory = ProjectFactory.Create();
+        var projectFactory = (ProjectFactory)factory;
+        projectFactory._output.Add(outputLine);
+        var sarif = new OutputFile { Runs = [] };
+
+        projectFactory.EnrichSarifResults(sarif);
+
+        using (Assert.Multiple())
+        {
+            _ = await Assert.That(sarif.Results.Count).IsEqualTo(1);
+            _ = await Assert.That(sarif.Results[0].RuleId).IsEqualTo("NU1701");
+            _ = await Assert.That(sarif.Results[0].Level).IsEqualTo("warning");
+            _ = await Assert.That(sarif.Results[0].Message?.Text).IsEmpty();
+        }
+    }
+
+    [Test]
     public async Task EnrichSarifResults_WithDuplicateRuleAndLevel_DeduplicatesResults()
     {
         // Arrange
