@@ -217,6 +217,10 @@ public sealed partial class ProjectFactory : IProjectFactory
         // Create temporary directory for testing
         await _tempDirectory.CreateAsync(cancellationToken).ConfigureAwait(false);
 
+        // A build which fails before compiling writes no SARIF file, so an earlier one must not remain.
+        var sarifPath = _tempDirectory.GetFilePath(Constants.OutputFileName);
+        File.Delete(sarifPath);
+
         await PrepareNuGetPackagesAsync(cancellationToken).ConfigureAwait(false);
 
         await Parallel
@@ -234,8 +238,6 @@ public sealed partial class ProjectFactory : IProjectFactory
             .ConfigureAwait(false);
 
         LogProcessExitCode(Constants.CommandBuild, result.ExitCode);
-
-        var sarifPath = _tempDirectory.GetFilePath(Constants.OutputFileName);
 
         // A failed restore or SDK resolution stops the build before the compiler writes the SARIF file.
         var isSarifMissing = result.ExitCode != 0 && !File.Exists(sarifPath);
