@@ -1,5 +1,6 @@
 ﻿namespace NetEvolve.ProjectBuilders.Models;
 
+using System;
 using System.Linq;
 using Microsoft.Extensions.Primitives;
 using NetEvolve.ProjectBuilders.Abstractions;
@@ -67,12 +68,12 @@ internal sealed record TargetFrameworkItem : IPropertyGroupItem<TargetFramework>
     public void SetValue(TargetFramework value) => Values = value.Value;
 
     /// <summary>
-    /// Adds multiple target frameworks to the current collection.
+    /// Sets multiple target frameworks.
     /// </summary>
     /// <remarks>
     /// <para>
-    /// This method appends additional frameworks to any existing frameworks rather than replacing them.
-    /// The frameworks are stored as a semicolon-delimited collection for MSBuild compatibility.
+    /// This method replaces all existing frameworks. Duplicates are removed, ignoring case, and the order of
+    /// first occurrence is kept. An empty array clears the target framework.
     /// </para>
     /// <para>
     /// Multiple frameworks enable multi-targeting, allowing a single project to produce binaries for
@@ -80,7 +81,7 @@ internal sealed record TargetFrameworkItem : IPropertyGroupItem<TargetFramework>
     /// framework-specific conditional compilation via preprocessor symbols.
     /// </para>
     /// </remarks>
-    /// <param name="values">An array of frameworks to add.</param>
+    /// <param name="values">The frameworks to set.</param>
     public void SetValues(TargetFramework[] values) =>
-        Values = StringValues.Concat(Values, values.Select(x => x.Value).ToArray());
+        Values = values.Select(x => x.Value).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
 }
