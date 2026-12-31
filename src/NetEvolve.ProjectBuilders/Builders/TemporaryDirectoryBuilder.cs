@@ -1,6 +1,7 @@
 ﻿namespace NetEvolve.ProjectBuilders.Builders;
 
 using System;
+using System.Diagnostics;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
@@ -86,19 +87,63 @@ internal sealed class TemporaryDirectoryBuilder : ITemporaryDirectoryBuilder
         {
             try
             {
-                // Removes symbolic links without following them. Do not enumerate and recurse manually,
-                // that would follow links and delete content outside of this directory.
-                _directory.Delete(true);
+                Delete();
             }
-            catch
+            catch (Exception ex)
             {
-                // Ignore, because we are using this while testing.
+                // Do not throw, because we are using this while testing.
+                Trace.TraceWarning($"Could not delete temporary directory `{FullPath}`: {ex.Message}");
             }
 
             _disposedValue = true;
         }
 
         return ValueTask.CompletedTask;
+    }
+
+    private void Delete()
+    {
+        // Directory.Delete removes symbolic links without following them. Do not enumerate and delete manually,
+        // that would follow links and delete content outside of this directory.
+        try
+        {
+            _directory.Delete(true);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            ClearReadOnlyAttributes();
+            _directory.Delete(true);
+        }
+    }
+
+    private void ClearReadOnlyAttributes()
+    {
+        // Skipping reparse points also prevents the recursion into them, so nothing is changed through a link.
+        var options = new EnumerationOptions
+        {
+            AttributesToSkip = FileAttributes.ReparsePoint,
+            RecurseSubdirectories = true,
+        };
+
+        _directory.Refresh();
+        if (_directory.Attributes.HasFlag(FileAttributes.ReparsePoint))
+        {
+            return;
+        }
+
+        ClearReadOnlyAttribute(_directory);
+        foreach (var entry in _directory.EnumerateFileSystemInfos("*", options))
+        {
+            ClearReadOnlyAttribute(entry);
+        }
+    }
+
+    private static void ClearReadOnlyAttribute(FileSystemInfo entry)
+    {
+        if (entry.Attributes.HasFlag(FileAttributes.ReadOnly))
+        {
+            entry.Attributes &= ~FileAttributes.ReadOnly;
+        }
     }
 
     /// <inheritdoc cref="IObjectBuilder.CreateAsync(CancellationToken)"/>
