@@ -148,6 +148,11 @@ public interface IProjectFactory : IAsyncDisposable
     /// </list>
     /// </para>
     /// <para>
+    /// If the build fails before a SARIF file is written, for example because a package or the SDK cannot be
+    /// resolved, the result contains the diagnostics parsed from the build output. If none of them is an error,
+    /// it contains an error without a rule ID, whose message holds the exit code and the build output.
+    /// </para>
+    /// <para>
     /// At least one project builder must be registered before calling this method, otherwise
     /// an <see cref="ArgumentException"/> is thrown.
     /// </para>
