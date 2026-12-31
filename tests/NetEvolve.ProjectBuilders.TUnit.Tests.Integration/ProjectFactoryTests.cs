@@ -219,6 +219,85 @@ public class ProjectFactoryTests(TemporaryDirectory directory)
     }
 
     [Test]
+    public async Task BuildAsync_MultiTargeting_ReportsDiagnosticsOfAllTargetFrameworks(
+        CancellationToken cancellationToken = default
+    )
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var subdirectory = directory.CreateDirectory(
+            nameof(BuildAsync_MultiTargeting_ReportsDiagnosticsOfAllTargetFrameworks)
+        );
+        await using var factory = ProjectFactory.Create(directory: subdirectory);
+        _ = factory
+            .AddCSharpProject(projectBuilder =>
+                projectBuilder
+                    .WithTargetFrameworks(TargetFramework.Net9, TargetFramework.Net10)
+                    .AddCSharpFile(
+                        "Sample.cs",
+                        """
+                        #if NET9_0
+                        #warning synthetic
+                        #endif
+                        public class Sample
+                        {
+                        #if NET10_0
+                            public void Run() { int unused; }
+                        #endif
+                        }
+                        """
+                    )
+            )
+            .AddGlobalJson(Constants.RuntimeSdkDefault, jsonBuilder =>
+                jsonBuilder.SetRollForward(RollForward.LatestMajor)
+            );
+
+        var result = await factory.BuildAsync(cancellationToken: cancellationToken);
+
+        using (Assert.Multiple())
+        {
+            _ = await Assert.That(result.HasWarning("CS1030")).IsTrue();
+            _ = await Assert.That(result.HasWarning("CS0168")).IsTrue();
+        }
+    }
+
+    [Test]
+    public async Task BuildAsync_MultiTargetingOneFrameworkFailsBeforeCompile_ReportsError(
+        CancellationToken cancellationToken = default
+    )
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var subdirectory = directory.CreateDirectory(
+            nameof(BuildAsync_MultiTargetingOneFrameworkFailsBeforeCompile_ReportsError)
+        );
+        await subdirectory.CreateAsync(cancellationToken);
+        await File.WriteAllTextAsync(
+            subdirectory.GetFilePath("Directory.Build.targets"),
+            """
+            <Project>
+              <Target Name="FailBeforeCompile" BeforeTargets="CoreCompile" Condition="'$(TargetFramework)' == 'net10.0'">
+                <Error Text="synthetic error" />
+              </Target>
+            </Project>
+            """,
+            cancellationToken
+        );
+        await using var factory = ProjectFactory.Create(directory: subdirectory);
+        _ = factory
+            .AddCSharpProject(projectBuilder =>
+                projectBuilder.WithTargetFrameworks(TargetFramework.Net9, TargetFramework.Net10)
+            )
+            .AddGlobalJson(Constants.RuntimeSdkDefault, jsonBuilder =>
+                jsonBuilder.SetRollForward(RollForward.LatestMajor)
+            );
+
+        var result = await factory.BuildAsync(cancellationToken: cancellationToken);
+
+        _ = await Assert.That(result.HasErrors()).IsTrue();
+    }
+
+    [Test]
     public async Task BuildAsync_SecondBuild_OverwritesOnlyGeneratedFiles(CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();

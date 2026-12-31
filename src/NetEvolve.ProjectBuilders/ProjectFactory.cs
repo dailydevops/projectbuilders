@@ -220,8 +220,9 @@ public sealed partial class ProjectFactory : IProjectFactory
         await _tempDirectory.CreateAsync(cancellationToken).ConfigureAwait(false);
 
         // A build which fails before compiling writes no SARIF file, so an earlier one must not remain.
-        var sarifPath = _tempDirectory.GetFilePath(Constants.OutputFileName);
-        File.Delete(sarifPath);
+        var sarifFileNames = ObjectBuilders.OfType<ProjectBuilder>().Single().ErrorLogFileNames;
+        var sarifPaths = Array.ConvertAll(sarifFileNames, _tempDirectory.GetFilePath);
+        Array.ForEach(sarifPaths, File.Delete);
 
         await PrepareNuGetPackagesAsync(cancellationToken).ConfigureAwait(false);
 
@@ -242,18 +243,23 @@ public sealed partial class ProjectFactory : IProjectFactory
         LogProcessExitCode(Constants.CommandBuild, result.ExitCode);
 
         // A failed restore or SDK resolution stops the build before the compiler writes the SARIF file.
-        var isSarifMissing = result.ExitCode != 0 && !File.Exists(sarifPath);
-        var sarif = isSarifMissing
-            ? new OutputFile { Runs = [] }
-            : JsonSerializer.Deserialize<OutputFile>(
-                await File.ReadAllBytesAsync(sarifPath, cancellationToken).ConfigureAwait(false)
-            )!;
+        var writtenPaths = Array.FindAll(sarifPaths, File.Exists);
+        var isSarifMissing = result.ExitCode != 0 && writtenPaths.Length != sarifPaths.Length;
+
+        // A successful build without any SARIF file is unexpected, reading the first one then throws.
+        if (result.ExitCode == 0 && writtenPaths.Length == 0)
+        {
+            writtenPaths = sarifPaths;
+        }
+
+        var sarif = await ReadSarifFilesAsync(writtenPaths, cancellationToken).ConfigureAwait(false);
 
         EnrichSarifResults(sarif);
 
         if (isSarifMissing)
         {
-            AddBuildFailureIfNoError(sarif, result.ExitCode);
+            var missing = sarifFileNames.Where(name => !File.Exists(_tempDirectory.GetFilePath(name)));
+            AddBuildFailureIfNoError(sarif, result.ExitCode, string.Join("`, `", missing));
         }
 
         if (!sarif.HasNoErrorsOrWarnings() && _logger.IsEnabled(LogLevel.Information))
@@ -266,9 +272,27 @@ public sealed partial class ProjectFactory : IProjectFactory
         return sarif;
     }
 
+    // Keeps one run per file, in the order of the target frameworks.
+    private static async Task<OutputFile> ReadSarifFilesAsync(string[] paths, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var runs = new List<OutputRun>();
+
+        foreach (var path in paths)
+        {
+            var file = JsonSerializer.Deserialize<OutputFile>(
+                await File.ReadAllBytesAsync(path, cancellationToken).ConfigureAwait(false)
+            )!;
+            runs.AddRange(file.Runs);
+        }
+
+        return new OutputFile { Runs = runs };
+    }
+
     // Failures without a known diagnostic code, e.g. a missing SDK, must not look like a successful build.
     // Reads Runs instead of Results, because Results is cached on first access.
-    private void AddBuildFailureIfNoError(OutputFile sarif, int exitCode)
+    private void AddBuildFailureIfNoError(OutputFile sarif, int exitCode, string missingFiles)
     {
         if (sarif.Runs.Exists(run => run.Results?.Exists(x => x.Level == "error") == true))
         {
@@ -277,7 +301,7 @@ public sealed partial class ProjectFactory : IProjectFactory
 
         var message =
             $"`dotnet {Constants.CommandBuild}` failed with exit code {exitCode} without writing "
-            + $"`{Constants.OutputFileName}`.\n{MaskSensitiveValues(string.Join('\n', _output))}";
+            + $"`{missingFiles}`.\n{MaskSensitiveValues(string.Join('\n', _output))}";
 
         sarif.Runs.Add(
             new OutputRun

@@ -8,6 +8,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Xml;
 using System.Xml.Linq;
+using Microsoft.Extensions.Primitives;
 using NetEvolve.ProjectBuilders.Abstractions;
 using NetEvolve.ProjectBuilders.Models;
 
@@ -48,8 +49,19 @@ internal sealed class ProjectBuilder : IProjectBuilder
 
     private readonly string _projectName;
     private const string NameProjectAttributeSdk = "Sdk";
+    private const string NamePropertyErrorLog = "ErrorLog";
 
     public string FullPath => Path.Combine(_directory.FullPath, _projectName);
+
+    // The names of the SARIF files a build of this project writes. In a multi-targeted project every inner build
+    // needs its own file, otherwise they overwrite each other.
+    internal string[] ErrorLogFileNames =>
+        TargetFrameworks.Count > 1 ? [.. TargetFrameworks.Select(GetErrorLogFileName)] : [Constants.OutputFileName];
+
+    private StringValues TargetFrameworks =>
+        PropertyGroup.Items.OfType<TargetFrameworkItem>().FirstOrDefault()?.Values ?? StringValues.Empty;
+
+    private static string GetErrorLogFileName(string? targetFramework) => $"result.{targetFramework}.sarif";
 
     internal ProjectBuilder(ISubdirectoryBuilder directory, string projectExtension)
     {
@@ -62,7 +74,7 @@ internal sealed class ProjectBuilder : IProjectBuilder
         };
 
         PropertyGroup = new PropertyGroup();
-        PropertyGroup.Add("ErrorLog", $"{Constants.OutputFileName},version=2.1");
+        PropertyGroup.Add(NamePropertyErrorLog, $"{Constants.OutputFileName},version=2.1");
         ItemGroup = new ItemGroup();
     }
 
@@ -173,6 +185,11 @@ internal sealed class ProjectBuilder : IProjectBuilder
             if (string.IsNullOrWhiteSpace(value))
             {
                 continue;
+            }
+
+            if (item.Name == NamePropertyErrorLog && TargetFrameworks.Count > 1)
+            {
+                value = $"{GetErrorLogFileName("$(TargetFramework)")},version=2.1";
             }
 
             var element = new XElement(item.Name, value);
