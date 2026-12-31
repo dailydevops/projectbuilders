@@ -56,6 +56,8 @@ public class ProjectFactoryTests
         CancellationToken cancellationToken
     )
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         await using var directory = new TemporaryDirectoryBuilder();
         await directory.CreateAsync(cancellationToken);
         var path = directory.GetFilePath(fileName);
@@ -78,6 +80,8 @@ public class ProjectFactoryTests
         CancellationToken cancellationToken
     )
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         Skip.When(OperatingSystem.IsWindows(), "Creating symbolic links requires elevated rights on Windows.");
 
         await using var directory = new TemporaryDirectoryBuilder();
