@@ -549,12 +549,6 @@ public sealed partial class ProjectFactory : IProjectFactory
         var writtenPaths = Array.FindAll(sarifPaths, File.Exists);
         var isSarifMissing = result.ExitCode != 0 && writtenPaths.Length != sarifPaths.Length;
 
-        // A successful build without any SARIF file is unexpected, reading the first one then throws.
-        if (result.ExitCode == 0 && writtenPaths.Length == 0)
-        {
-            writtenPaths = sarifPaths;
-        }
-
         var sarif = await ReadSarifFilesAsync(writtenPaths, cancellationToken).ConfigureAwait(false);
 
         EnrichSarifResults(sarif);

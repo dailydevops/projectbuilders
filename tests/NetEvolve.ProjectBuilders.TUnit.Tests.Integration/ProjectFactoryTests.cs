@@ -287,6 +287,45 @@ public class ProjectFactoryTests(TemporaryDirectory directory)
     }
 
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task BuildAsync_SucceedsWithoutCompilation_ReturnsEmptyResult(
+        bool multiTargeting,
+        CancellationToken cancellationToken = default
+    )
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var subdirectory = directory.CreateDirectory(
+            $"{nameof(BuildAsync_SucceedsWithoutCompilation_ReturnsEmptyResult)}_{multiTargeting}"
+        );
+        TargetFramework[] targetFrameworks = multiTargeting
+            ? [TargetFramework.Net9, TargetFramework.Net10]
+            : [TargetFramework.Net8];
+        await using var factory = ProjectFactory.Create(directory: subdirectory);
+        _ = factory
+            .AddCSharpProject(projectBuilder =>
+                projectBuilder
+                    .WithTargetFrameworks(targetFrameworks)
+                    .AddCSharpFile("Sample.cs", "#warning synthetic\npublic class Sample { }")
+            )
+            .AddGlobalJson(Constants.RuntimeSdkDefault, jsonBuilder =>
+                jsonBuilder.SetRollForward(RollForward.LatestMajor)
+            );
+
+        var first = await factory.BuildAsync(["-t:Clean"], cancellationToken);
+        var compiled = await factory.BuildAsync(cancellationToken: cancellationToken);
+        var later = await factory.BuildAsync(["-t:Clean"], cancellationToken);
+
+        using (Assert.Multiple())
+        {
+            _ = await Assert.That(first.Results).IsEmpty();
+            _ = await Assert.That(compiled.HasWarning("CS1030")).IsTrue();
+            _ = await Assert.That(later.Results).IsEmpty();
+        }
+    }
+
+    [Test]
     public async Task BuildAsync_MultiTargeting_ReportsDiagnosticsOfAllTargetFrameworks(
         CancellationToken cancellationToken = default
     )
