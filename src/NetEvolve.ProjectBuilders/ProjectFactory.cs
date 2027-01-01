@@ -86,6 +86,8 @@ public sealed partial class ProjectFactory : IProjectFactory
 
     private static readonly Regex ResponseFileVariable = new("%([^%]+)%", RegexOptions.CultureInvariant);
 
+    private const string RestoreSourcesName = "RestoreAdditionalProjectSources";
+
     private readonly ILogger<ProjectFactory> _logger;
     private readonly ITestPackageBuilder? _testPackageBuilder;
     private readonly ISubdirectoryBuilder _tempDirectory;
@@ -149,7 +151,8 @@ public sealed partial class ProjectFactory : IProjectFactory
     /// Creates a new instance of <see cref="IProjectFactory"/>. Use the fluent API to build a project.
     /// </summary>
     /// <param name="testPackageBuilder">
-    /// The test package builder to use.
+    /// The test package builder to use. If its <see cref="IObjectBuilder.FullPath"/> is an existing directory, it is
+    /// added as an additional restore source.
     /// </param>
     /// <param name="directory">
     /// The directory builder to use. A provided directory stays owned by the caller and is not disposed by the
@@ -186,8 +189,9 @@ public sealed partial class ProjectFactory : IProjectFactory
     /// <see cref="IObjectBuilder.CreateAsync"/>.
     /// </para>
     /// <para>
-    /// The factory does not add the output directory as a restore source. To restore the packages, configure it, for
-    /// example with the <c>RestoreAdditionalProjectSources</c> environment variable.
+    /// The factory adds the output directory as a restore source, in addition to the sources of <c>nuget.config</c>
+    /// files and of the <c>RestoreAdditionalProjectSources</c> environment variable. If <c>nuget.config</c> uses
+    /// package source mapping, NuGet ignores this source unless a mapping names it.
     /// </para>
     /// </remarks>
     public static ITestPackageBuilder CreateTestPackageBuilder(ISubdirectoryBuilder? directory = null) =>
@@ -610,6 +614,36 @@ public sealed partial class ProjectFactory : IProjectFactory
         }
     }
 
+    // Adds the output directory of the test packages as a restore source, in addition to the configured ones.
+    // A property would replace the sources of the environment variable, so the environment variable is extended.
+    internal Dictionary<string, string?> DotNetEnvironmentVariables()
+    {
+        var variables = new Dictionary<string, string?>(EnvironmentVariables, StringComparer.OrdinalIgnoreCase);
+        var packageDirectory = _testPackageBuilder?.FullPath;
+
+        // A restore fails on a source which does not exist.
+        if (!Directory.Exists(packageDirectory))
+        {
+            return variables;
+        }
+
+        // Names of inherited variables are case-sensitive on Linux, MSBuild property names are not.
+        var name = Environment
+            .GetEnvironmentVariables()
+            .Keys.Cast<string>()
+            .FirstOrDefault(x => x.Equals(RestoreSourcesName, StringComparison.OrdinalIgnoreCase))
+            ?? RestoreSourcesName;
+
+        if (!variables.TryGetValue(name, out var sources))
+        {
+            sources = Environment.GetEnvironmentVariable(name);
+        }
+
+        variables[name] = string.IsNullOrWhiteSpace(sources) ? packageDirectory : $"{sources};{packageDirectory}";
+
+        return variables;
+    }
+
     private async Task<CommandResult> ExecuteDotNetCommandAsync(
         IEnumerable<string> args,
         CancellationToken cancellationToken
@@ -619,14 +653,15 @@ public sealed partial class ProjectFactory : IProjectFactory
             .WithArguments(args)
             .WithEnvironmentVariables(env =>
             {
-                if (EnvironmentVariables.Count == 0)
+                var variables = DotNetEnvironmentVariables();
+                if (variables.Count == 0)
                 {
                     return;
                 }
 
                 LogEnvironmentVariables();
 
-                foreach (var kvp in EnvironmentVariables)
+                foreach (var kvp in variables)
                 {
                     LogEnvironmentVariable(kvp.Key);
                     _ = env.Set(kvp.Key, kvp.Value);
