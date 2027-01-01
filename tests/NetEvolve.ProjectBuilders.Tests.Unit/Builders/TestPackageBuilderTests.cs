@@ -3,6 +3,7 @@
 using System;
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using CliWrap.Exceptions;
@@ -224,6 +225,120 @@ public class TestPackageBuilderTests
               <Target Name="Restore" />
               <Target Name="Pack">
                 <WriteLinesToFile File="$(PackageOutputPath)/packed.log" Lines="{name}" />
+              </Target>
+            </Project>
+            """,
+            cancellationToken
+        );
+
+        return path;
+    }
+
+    [Test]
+    [NotInParallel]
+    public async Task CreateAsync_WithoutFactory_PacksInProjectDirectoryWithFactoryDefaults(
+        CancellationToken cancellationToken = default
+    )
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        await using var projects = new TemporaryDirectoryBuilder();
+        await projects.CreateAsync(cancellationToken);
+        var projectPath = await CreateEnvironmentProjectAsync(projects, fails: false, cancellationToken);
+        await using var builder = ProjectFactory.CreateTestPackageBuilder();
+        // A relative path must still be found, although `dotnet pack` runs in another directory.
+        builder.SetPackagePaths([Path.GetRelativePath(Environment.CurrentDirectory, projectPath)]);
+        var previous = Environment.GetEnvironmentVariable("CI");
+        Environment.SetEnvironmentVariable("CI", "synthetic-ci");
+
+        try
+        {
+            await builder.CreateAsync(cancellationToken);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("CI", previous);
+        }
+
+        var lines = await File.ReadAllLinesAsync(projects.GetFilePath("pack.log"), cancellationToken);
+        using (Assert.Multiple())
+        {
+            _ = await Assert.That(lines).Contains("nologo=true");
+            _ = await Assert.That(lines).Contains("telemetry=true");
+            _ = await Assert.That(lines).Contains("firsttime=true");
+            _ = await Assert.That(lines).Contains("ci=");
+            // The temporary directory can be a link, so only the name is compared.
+            _ = await Assert
+                .That(lines.Single(x => x.StartsWith("cwd=", StringComparison.Ordinal)))
+                .EndsWith(Path.GetFileName(projects.FullPath));
+        }
+    }
+
+    [Test]
+    public async Task BuildAsync_WhenPackFails_UsesFactoryVariablesAndMasksThem(
+        CancellationToken cancellationToken = default
+    )
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        await using var projects = new TemporaryDirectoryBuilder();
+        await projects.CreateAsync(cancellationToken);
+        var projectPath = await CreateEnvironmentProjectAsync(projects, fails: true, cancellationToken);
+        await using var builder = ProjectFactory.CreateTestPackageBuilder();
+        await using var factory = ProjectFactory.Create(builder);
+        _ = factory
+            .AddEnvironmentVariable("SYNTHETIC_375", "synthetic-secret-375")
+            .AddEnvironmentVariable("DOTNET_NOLOGO", "synthetic-nologo")
+            // Another casing must not replace the folder of the builder.
+            .AddEnvironmentVariable("nuget_packages", "synthetic-packages")
+            .AddEnvironmentVariable("RestoreAdditionalProjectSources", "synthetic-source")
+            .AddCSharpProject(x => x.AddProjectReference(projectPath));
+
+        async Task Act() => _ = await factory.BuildAsync(cancellationToken: cancellationToken);
+
+        var exception = await Assert.ThrowsAsync<CommandExecutionException>(Act);
+        var lines = await File.ReadAllLinesAsync(projects.GetFilePath("pack.log"), cancellationToken);
+        var packagesDirectory = ((TestPackageBuilder)builder).PackagesDirectoryPath;
+        using (Assert.Multiple())
+        {
+            _ = await Assert.That(lines).Contains("value=synthetic-secret-375");
+            _ = await Assert.That(lines).Contains("nologo=synthetic-nologo");
+            _ = await Assert.That(lines).Contains($"packages={packagesDirectory}");
+            _ = await Assert.That(lines).Contains($"sources=synthetic-source;{builder.FullPath}");
+            _ = await Assert.That(exception!.Message).Contains("synthetic-failure ***");
+            _ = await Assert.That(exception.Message).DoesNotContain("synthetic-secret-375");
+            // Loggers can destructure the exception, including the command.
+            _ = await Assert.That(exception.Command.EnvironmentVariables.Values).DoesNotContain("synthetic-secret-375");
+        }
+    }
+
+    // `dotnet pack` writes what it sees to a log. Needs no SDK, restore or network.
+    private static async Task<string> CreateEnvironmentProjectAsync(
+        TemporaryDirectoryBuilder directory,
+        bool fails,
+        CancellationToken cancellationToken
+    )
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var path = directory.GetFilePath("environment.proj");
+        var error = fails ? """<Error Text="synthetic-failure $(SYNTHETIC_375)" />""" : string.Empty;
+        await File.WriteAllTextAsync(
+            path,
+            $"""
+            <Project>
+              <Target Name="Restore" />
+              <Target Name="Pack">
+                <ItemGroup>
+                  <Line Include="cwd=$(MSBuildStartupDirectory)" />
+                  <Line Include="nologo=$(DOTNET_NOLOGO)" />
+                  <Line Include="telemetry=$(DOTNET_CLI_TELEMETRY_OPTOUT)" />
+                  <Line Include="firsttime=$(DOTNET_SKIP_FIRST_TIME_EXPERIENCE)" />
+                  <Line Include="ci=$(CI)" />
+                  <Line Include="value=$(SYNTHETIC_375)" />
+                  <Line Include="packages=$(NUGET_PACKAGES)" />
+                  <Line Include="sources=$([MSBuild]::Escape('$(RestoreAdditionalProjectSources)'))" />
+                </ItemGroup>
+                <WriteLinesToFile File="$(MSBuildProjectDirectory)/pack.log" Lines="@(Line)" />
+                {error}
               </Target>
             </Project>
             """,
