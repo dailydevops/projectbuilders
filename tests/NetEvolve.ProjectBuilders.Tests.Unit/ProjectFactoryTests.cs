@@ -676,18 +676,127 @@ public class ProjectFactoryTests
     }
 
     [Test]
-    public async Task BuildAsync_ResponseFileCreatedByFileBuilder_MasksValue(CancellationToken cancellationToken)
+    [Arguments("Directory.Build.rsp", "-p:ApiKey=synthetic-value")]
+    [Arguments("MSBuild.rsp", "-p:ApiKey=synthetic-value")]
+    // MSBuild syntax: several switches per line, quotes, comments, property lists and nested files.
+    [Arguments("Directory.Build.rsp", "  # comment\n-nologo -p:Name=plain\t\"-p:ApiKey=synthetic-value\"")]
+    [Arguments("Directory.Build.rsp", "-p:Name=\"a b\" -p:ApiKey=\"synthetic-value\"")]
+    [Arguments("MSBuild.rsp", "-nologo /rp:Name=plain;ApiKey=synthetic-value")]
+    [Arguments("Directory.Build.rsp", "-nologo @sub/inner.rsp")]
+    [Arguments("Directory.Build.rsp", "@%MSBuildThisFileDirectory%sub/inner.rsp")]
+    [Arguments("MSBuild.rsp", "@\"sub/inner.rsp\"")]
+    public async Task AddSensitiveValues_AutomaticResponseFile_MasksValue(
+        string fileName,
+        string content,
+        CancellationToken cancellationToken
+    )
     {
         cancellationToken.ThrowIfCancellationRequested();
 
         var logger = new ListLogger();
         await using var factory = ProjectFactory.Create(logger: logger);
-        await using var responseFile = new ResponseFileBuilder(factory.DirectoryBuilder);
+        _ = factory.DirectoryBuilder.CreateDirectory("sub");
+        await WriteFileAsync(factory, "sub/inner.rsp", "-v:q -p:ApiKey=synthetic-value", cancellationToken);
+        await WriteFileAsync(factory, fileName, content, cancellationToken);
+
+        ((ProjectFactory)factory).AddSensitiveValues(null);
+        Track(factory, "TrackStandardOutput", "a synthetic-value b");
+
+        _ = await Assert.That(logger.Messages).IsEquivalentTo(["a *** b"]);
+    }
+
+    [Test]
+    public async Task AddSensitiveValues_AutomaticResponseFileWithVariable_MasksExpandedValue(
+        CancellationToken cancellationToken
+    )
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var logger = new ListLogger();
+        await using var factory = ProjectFactory.Create(logger: logger);
+        _ = factory.AddEnvironmentVariable("SYNTHETIC_436", "synthetic-value");
+        // The factory variable is sensitive on its own, so the file adds a prefix to it.
+        await WriteFileAsync(factory, "MSBuild.rsp", "-p:ApiKey=pre-%SYNTHETIC_436%", cancellationToken);
+
+        ((ProjectFactory)factory).AddSensitiveValues(null);
+        Track(factory, "TrackStandardOutput", "a pre-synthetic-value b");
+
+        _ = await Assert.That(logger.Messages).IsEquivalentTo(["a *** b"]);
+    }
+
+    [Test]
+    [Arguments("Directory.Build.rsp", true, "a *** b")]
+    // dotnet reads MSBuild.rsp next to the project, but not in parent directories.
+    [Arguments("MSBuild.rsp", true, "a synthetic-value b")]
+    // Only the nearest Directory.Build.rsp is read.
+    [Arguments("Directory.Build.rsp", false, "a synthetic-value b")]
+    public async Task AddSensitiveValues_ResponseFileInParentDirectory_MasksLikeDotNet(
+        string fileName,
+        bool isNearest,
+        string expected,
+        CancellationToken cancellationToken
+    )
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        await using var parent = ProjectFactory.Create();
+        var directory = parent.DirectoryBuilder.CreateDirectory("child");
+        var logger = new ListLogger();
+        await using var factory = ProjectFactory.Create(directory: directory, logger: logger);
+        await WriteFileAsync(parent, fileName, "-p:ApiKey=synthetic-value", cancellationToken);
+        if (!isNearest)
+        {
+            await WriteFileAsync(factory, fileName, "-p:Name=plain", cancellationToken);
+        }
+
+        ((ProjectFactory)factory).AddSensitiveValues(null);
+        Track(factory, "TrackStandardOutput", "a synthetic-value b");
+
+        _ = await Assert.That(logger.Messages).IsEquivalentTo([expected]);
+    }
+
+    [Test]
+    [Arguments("Directory.Build.rsp")]
+    [Arguments("MSBuild.rsp")]
+    public async Task AddSensitiveValues_UnreadableResponseFile_DoesNotThrow(
+        string fileName,
+        CancellationToken cancellationToken
+    )
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        await using var factory = ProjectFactory.Create();
+        await WriteFileAsync(factory, fileName, "-p:ApiKey=synthetic-value", cancellationToken);
+        await using var exclusive = new FileStream(
+            factory.DirectoryBuilder.GetFilePath(fileName),
+            FileMode.Open,
+            FileAccess.ReadWrite,
+            FileShare.None
+        );
+
+        _ = await Assert.That(() => ((ProjectFactory)factory).AddSensitiveValues(null)).ThrowsNothing();
+    }
+
+    [Test]
+    [Arguments("args.rsp", "@args.rsp")]
+    [Arguments("Directory.Build.rsp", "-nologo")]
+    [Arguments("MSBuild.rsp", "-nologo")]
+    public async Task BuildAsync_ResponseFileCreatedByFileBuilder_MasksValue(
+        string fileName,
+        string argument,
+        CancellationToken cancellationToken
+    )
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var logger = new ListLogger();
+        await using var factory = ProjectFactory.Create(logger: logger);
+        await using var responseFile = new ResponseFileBuilder(factory.DirectoryBuilder, fileName);
         _ = factory.AddCSharpProject(project => project.WithDefaults());
         _ = factory.AddFileBuilder<IFileBuilder, ResponseFileBuilder>(responseFile);
 
         // The missing target makes dotnet print the value.
-        var result = await factory.BuildAsync(["@args.rsp", "-t:Missing_synthetic-value"], cancellationToken);
+        var result = await factory.BuildAsync([argument, "-t:Missing_synthetic-value"], cancellationToken);
 
         var output = string.Join('\n', logger.Messages) + result.Results[0].Message?.Text;
         _ = await Assert.That(output).Contains("Missing_***").And.DoesNotContain("synthetic-value");
@@ -706,9 +815,9 @@ public class ProjectFactoryTests
         await writer.WriteAsync(content.AsMemory(), cancellationToken);
     }
 
-    private sealed class ResponseFileBuilder(ISubdirectoryBuilder directory) : IFileBuilder
+    private sealed class ResponseFileBuilder(ISubdirectoryBuilder directory, string fileName) : IFileBuilder
     {
-        public string FullPath => directory.GetFilePath("args.rsp");
+        public string FullPath => directory.GetFilePath(fileName);
 
         public async ValueTask CreateAsync(CancellationToken cancellationToken = default)
         {
