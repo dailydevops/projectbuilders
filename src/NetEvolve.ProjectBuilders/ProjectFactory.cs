@@ -62,8 +62,14 @@ public sealed partial class ProjectFactory : IProjectFactory
     );
 
     private static readonly Regex PropertySwitch = new(
-        "^(--?|/)p(roperty)?:",
+        "^(--?|/)(p|property|rp|restoreProperty)[:=]",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant
+    );
+
+    // The value follows as the next argument. dotnet accepts this only with exactly this casing.
+    private static readonly Regex SeparatedPropertySwitch = new(
+        "^(--?|/)(p|property|rp|restoreProperty):?$",
+        RegexOptions.CultureInvariant
     );
 
     // Splits at ';' outside of quotes, a single unpaired quote is an ordinary character.
@@ -180,31 +186,80 @@ public sealed partial class ProjectFactory : IProjectFactory
             }
         }
 
-        foreach (var arg in args ?? [])
+        var isValue = false;
+        foreach (var arg in ExpandResponseFiles(args ?? [], new HashSet<string>(StringComparer.Ordinal)))
         {
-            var propertySwitch = PropertySwitch.Match(arg);
-            if (!propertySwitch.Success)
+            if (isValue)
+            {
+                AddSensitiveProperties(arg);
+                isValue = false;
+            }
+            else if (SeparatedPropertySwitch.IsMatch(arg))
+            {
+                isValue = true;
+            }
+            else if (PropertySwitch.Match(arg) is { Success: true } propertySwitch)
+            {
+                AddSensitiveProperties(arg.Substring(propertySwitch.Length));
+            }
+        }
+    }
+
+    // Reads `@file` arguments like dotnet does: one argument per line, and also in nested files
+    // the path is relative to the working directory.
+    private IEnumerable<string> ExpandResponseFiles(IEnumerable<string> args, HashSet<string> openFiles)
+    {
+        foreach (var arg in args)
+        {
+            var path =
+                arg.Length > 1 && arg[0] == '@'
+                    ? Path.GetFullPath(Path.Combine(_tempDirectory.FullPath, arg.Substring(1)))
+                    : null;
+
+            if (path is null || !File.Exists(path))
+            {
+                yield return arg;
+                continue;
+            }
+
+            // A file which references itself would recurse forever.
+            if (!openFiles.Add(path))
             {
                 continue;
             }
 
-            // A part without '=' belongs to the value of the property before it.
-            var isSensitive = false;
-            foreach (Match pair in PropertyPair.Matches(arg.Substring(propertySwitch.Length)))
-            {
-                var separator = pair.Value.IndexOf('=', StringComparison.Ordinal);
-                if (separator >= 0)
-                {
-                    isSensitive = SensitiveName.IsMatch(pair.Value.AsSpan(0, separator));
-                }
+            var lines = File.ReadLines(path)
+                .Select(line => line.Trim())
+                .Where(line => line.Length > 0 && line[0] != '#')
+                .Select(line => line.Length > 1 && line[0] == '"' && line[^1] == '"' ? line[1..^1] : line);
 
-                if (isSensitive)
-                {
-                    var value = pair.Value.AsSpan(separator + 1).Trim().Trim('"').ToString();
-                    AddSensitiveValue(value);
-                    // MSBuild decodes escaped characters, e.g. %3B, before it prints the value.
-                    AddSensitiveValue(Uri.UnescapeDataString(value));
-                }
+            foreach (var line in ExpandResponseFiles(lines, openFiles))
+            {
+                yield return line;
+            }
+
+            _ = openFiles.Remove(path);
+        }
+    }
+
+    private void AddSensitiveProperties(string properties)
+    {
+        // A part without '=' belongs to the value of the property before it.
+        var isSensitive = false;
+        foreach (Match pair in PropertyPair.Matches(properties))
+        {
+            var separator = pair.Value.IndexOf('=', StringComparison.Ordinal);
+            if (separator >= 0)
+            {
+                isSensitive = SensitiveName.IsMatch(pair.Value.AsSpan(0, separator));
+            }
+
+            if (isSensitive)
+            {
+                var value = pair.Value.AsSpan(separator + 1).Trim().Trim('"').ToString();
+                AddSensitiveValue(value);
+                // MSBuild decodes escaped characters, e.g. %3B, before it prints the value.
+                AddSensitiveValue(Uri.UnescapeDataString(value));
             }
         }
     }
@@ -274,8 +329,6 @@ public sealed partial class ProjectFactory : IProjectFactory
         // The result must only be enriched with the output of this build.
         _output.Clear();
 
-        AddSensitiveValues(args);
-
         // Create temporary directory for testing
         await _tempDirectory.CreateAsync(cancellationToken).ConfigureAwait(false);
 
@@ -291,6 +344,9 @@ public sealed partial class ProjectFactory : IProjectFactory
                 await file.CreateAsync(token).ConfigureAwait(false)
             )
             .ConfigureAwait(false);
+
+        // After the file builders, because they can create response files.
+        AddSensitiveValues(args);
 
         var result = await ExecuteDotNetCommandAsync([Constants.CommandRestore, "-v", "quiet"], cancellationToken)
             .ConfigureAwait(false);
