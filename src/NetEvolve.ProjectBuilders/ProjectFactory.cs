@@ -75,6 +75,11 @@ public sealed partial class ProjectFactory : IProjectFactory
     // Splits at ';' outside of quotes, a single unpaired quote is an ordinary character.
     private static readonly Regex PropertyPair = new("(\"[^\"]*\"|[^;])+", RegexOptions.CultureInvariant);
 
+    // MSBuild splits a line of its response files at whitespace outside of quotes.
+    private static readonly Regex ResponseFileArgument = new("(\"[^\"]*\"?|[^\\s\"])+", RegexOptions.CultureInvariant);
+
+    private static readonly Regex ResponseFileVariable = new("%([^%]+)%", RegexOptions.CultureInvariant);
+
     private readonly ILogger<ProjectFactory> _logger;
     private readonly ITestPackageBuilder? _testPackageBuilder;
     private readonly ISubdirectoryBuilder _tempDirectory;
@@ -176,7 +181,7 @@ public sealed partial class ProjectFactory : IProjectFactory
     }
 
     // Values which reach the dotnet commands without AddEnvironmentVariable, recognized by their name.
-    internal void AddSensitiveValues(string[]? args)
+    internal void AddSensitiveValues(string[]? args, string? sdkDirectory = null)
     {
         foreach (DictionaryEntry variable in Environment.GetEnvironmentVariables())
         {
@@ -186,8 +191,19 @@ public sealed partial class ProjectFactory : IProjectFactory
             }
         }
 
+        var automaticArguments = ExpandResponseFiles(
+            AutomaticResponseFiles(sdkDirectory).Select(path => "@" + path),
+            new HashSet<string>(StringComparer.Ordinal),
+            ReadMSBuildArguments
+        );
+        var explicitArguments = ExpandResponseFiles(
+            args ?? [],
+            new HashSet<string>(StringComparer.Ordinal),
+            ReadCliArguments
+        );
+
         var isValue = false;
-        foreach (var arg in ExpandResponseFiles(args ?? [], new HashSet<string>(StringComparer.Ordinal)))
+        foreach (var arg in automaticArguments.Concat(explicitArguments))
         {
             if (isValue)
             {
@@ -205,15 +221,44 @@ public sealed partial class ProjectFactory : IProjectFactory
         }
     }
 
-    // Reads `@file` arguments like dotnet does: one argument per line, and also in nested files
-    // the path is relative to the working directory.
-    private IEnumerable<string> ExpandResponseFiles(IEnumerable<string> args, HashSet<string> openFiles)
+    // The files dotnet reads without being asked to: MSBuild.rsp of the SDK and of the project directory,
+    // and the nearest Directory.Build.rsp.
+    private IEnumerable<string> AutomaticResponseFiles(string? sdkDirectory)
+    {
+        if (sdkDirectory is not null)
+        {
+            yield return Path.Combine(sdkDirectory, "MSBuild.rsp");
+        }
+
+        yield return Path.Combine(_tempDirectory.FullPath, "MSBuild.rsp");
+
+        for (
+            var directory = new DirectoryInfo(_tempDirectory.FullPath);
+            directory is not null;
+            directory = directory.Parent
+        )
+        {
+            var path = Path.Combine(directory.FullName, "Directory.Build.rsp");
+            if (File.Exists(path))
+            {
+                yield return path;
+                yield break;
+            }
+        }
+    }
+
+    // Reads `@file` arguments like dotnet does, also in nested files the path is relative to the working directory.
+    private IEnumerable<string> ExpandResponseFiles(
+        IEnumerable<string> args,
+        HashSet<string> openFiles,
+        Func<string, string[], IEnumerable<string>> readArguments
+    )
     {
         foreach (var arg in args)
         {
             var path =
                 arg.Length > 1 && arg[0] == '@'
-                    ? Path.GetFullPath(Path.Combine(_tempDirectory.FullPath, arg.Substring(1)))
+                    ? Path.GetFullPath(Path.Combine(_tempDirectory.FullPath, arg.Substring(1).Trim('"')))
                     : null;
 
             if (path is null || !File.Exists(path))
@@ -228,18 +273,62 @@ public sealed partial class ProjectFactory : IProjectFactory
                 continue;
             }
 
-            var lines = File.ReadLines(path)
-                .Select(line => line.Trim())
-                .Where(line => line.Length > 0 && line[0] != '#')
-                .Select(line => line.Length > 1 && line[0] == '"' && line[^1] == '"' ? line[1..^1] : line);
-
-            foreach (var line in ExpandResponseFiles(lines, openFiles))
+            string[] lines;
+            try
             {
-                yield return line;
+                lines = File.ReadAllLines(path);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Masking must not fail the build, dotnet reports the file itself if it needs it.
+                lines = [];
+            }
+
+            foreach (var argument in ExpandResponseFiles(readArguments(path, lines), openFiles, readArguments))
+            {
+                yield return argument;
             }
 
             _ = openFiles.Remove(path);
         }
+    }
+
+    // Response files passed to the dotnet command: one argument per line.
+    private static IEnumerable<string> ReadCliArguments(string path, string[] lines) =>
+        lines
+            .Select(line => line.Trim())
+            .Where(line => line.Length > 0 && line[0] != '#')
+            .Select(line => line.Length > 1 && line[0] == '"' && line[^1] == '"' ? line[1..^1] : line);
+
+    // Automatic response files are read by MSBuild: several arguments per line and `%variable%` expansion.
+    private IEnumerable<string> ReadMSBuildArguments(string path, string[] lines)
+    {
+        var directory = Path.GetDirectoryName(path) + Path.DirectorySeparatorChar;
+
+        foreach (var line in lines.Select(line => line.Trim()).Where(line => line.Length > 0 && line[0] != '#'))
+        {
+            var expanded = ResponseFileVariable.Replace(line, match =>
+                ExpandVariable(match.Groups[1].Value, directory) ?? match.Value
+            );
+
+            foreach (Match match in ResponseFileArgument.Matches(expanded))
+            {
+                var argument = match.Value;
+                yield return argument.Length > 1 && argument[0] == '"' && argument[^1] == '"'
+                    ? argument[1..^1]
+                    : argument;
+            }
+        }
+    }
+
+    private string? ExpandVariable(string name, string responseFileDirectory)
+    {
+        if (name.Equals("MSBuildThisFileDirectory", StringComparison.OrdinalIgnoreCase))
+        {
+            return responseFileDirectory;
+        }
+
+        return EnvironmentVariables.TryGetValue(name, out var value) ? value : Environment.GetEnvironmentVariable(name);
     }
 
     private void AddSensitiveProperties(string properties)
@@ -346,7 +435,7 @@ public sealed partial class ProjectFactory : IProjectFactory
             .ConfigureAwait(false);
 
         // After the file builders, because they can create response files.
-        AddSensitiveValues(args);
+        AddSensitiveValues(args, await GetSdkDirectoryAsync(cancellationToken).ConfigureAwait(false));
 
         var result = await ExecuteDotNetCommandAsync([Constants.CommandRestore, "-v", "quiet"], cancellationToken)
             .ConfigureAwait(false);
@@ -432,6 +521,46 @@ public sealed partial class ProjectFactory : IProjectFactory
                 ],
             }
         );
+    }
+
+    // The directory of the SDK which global.json selects, or null if there is none.
+    internal async Task<string?> GetSdkDirectoryAsync(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var version = (await ReadDotNetOutputAsync("--version", cancellationToken).ConfigureAwait(false)).Trim();
+        var sdks = await ReadDotNetOutputAsync("--list-sdks", cancellationToken).ConfigureAwait(false);
+
+        // Each line looks like `10.0.100 [/usr/share/dotnet/sdk]`.
+        var line = sdks.Split(NewLineSeparator, StringSplitOptions.RemoveEmptyEntries)
+            .FirstOrDefault(x => x.StartsWith(version + " [", StringComparison.Ordinal));
+
+        return line is null ? null : Path.Combine(line[(version.Length + 2)..].TrimEnd().TrimEnd(']'), version);
+    }
+
+    // The output is neither logged nor part of the build output.
+    private async Task<string> ReadDotNetOutputAsync(string argument, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var output = new StringBuilder();
+
+        _ = await Cli.Wrap("dotnet")
+            .WithWorkingDirectory(_tempDirectory.FullPath)
+            .WithArguments(argument)
+            .WithEnvironmentVariables(env =>
+            {
+                foreach (var kvp in EnvironmentVariables)
+                {
+                    _ = env.Set(kvp.Key, kvp.Value);
+                }
+            })
+            .WithStandardOutputPipe(PipeTarget.ToStringBuilder(output))
+            .WithValidation(CommandResultValidation.None)
+            .ExecuteAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        return output.ToString();
     }
 
     private async Task PrepareNuGetPackagesAsync(CancellationToken cancellationToken)
