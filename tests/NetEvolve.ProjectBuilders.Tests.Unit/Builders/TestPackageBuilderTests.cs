@@ -5,6 +5,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
+using CliWrap.Exceptions;
 using NetEvolve.ProjectBuilders.Builders;
 
 // Note: TestPackageBuilder.CreateAsync's happy path (actually invoking `dotnet pack` to pack a
@@ -128,5 +129,61 @@ public class TestPackageBuilderTests
 
         // Assert
         _ = await Assert.That(Directory.Exists(directory.FullPath)).IsFalse();
+    }
+
+    [Test]
+    public async Task CreateAsync_WhenPackFails_ThrowsWithMaskedToolOutput(
+        CancellationToken cancellationToken = default
+    )
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        // Arrange
+        const string variableName = "NEP_SYNTHETIC_TOKEN_374";
+        await using var project = new TemporaryDirectoryBuilder();
+        await project.CreateAsync(cancellationToken);
+        var projectPath = project.GetFilePath("broken.proj");
+        // Fails without an SDK or a restore, so `dotnet pack` needs no network.
+        await File.WriteAllTextAsync(
+            projectPath,
+            $"""
+            <Project>
+              <Target Name="Restore" />
+              <Target Name="Pack">
+                <Error Text="synthetic-failure $({variableName}) $(SyntheticApiKey)" />
+              </Target>
+            </Project>
+            """,
+            cancellationToken
+        );
+        await File.WriteAllTextAsync(
+            project.GetFilePath("Directory.Build.rsp"),
+            "-p:SyntheticApiKey=synthetic-rsp-value",
+            cancellationToken
+        );
+        await using var directory = new TemporaryDirectoryBuilder();
+        await using var builder = new TestPackageBuilder(directory);
+        builder.SetPackagePaths([projectPath]);
+        Environment.SetEnvironmentVariable(variableName, "synthetic-env-value");
+
+        try
+        {
+            // Act
+            async Task Act() => await builder.CreateAsync(cancellationToken);
+
+            // Assert
+            var exception = await Assert.ThrowsAsync<CommandExecutionException>(Act);
+            using (Assert.Multiple())
+            {
+                _ = await Assert.That(exception!.ExitCode).IsNotEqualTo(0);
+                _ = await Assert.That(exception.Message).Contains("synthetic-failure *** ***");
+                _ = await Assert.That(exception.Message).DoesNotContain("synthetic-env-value");
+                _ = await Assert.That(exception.Message).DoesNotContain("synthetic-rsp-value");
+                _ = await Assert.That(builder._isInitialized).IsFalse();
+            }
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(variableName, null);
+        }
     }
 }
