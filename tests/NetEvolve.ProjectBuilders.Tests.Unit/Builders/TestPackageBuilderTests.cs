@@ -232,4 +232,23 @@ public class TestPackageBuilderTests
 
         return path;
     }
+
+    [Test]
+    public async Task CreateAsync_AfterDispose_ThrowsAndCreatesNoDirectory(
+        CancellationToken cancellationToken = default
+    )
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var builder = new TestPackageBuilder(directory: null);
+        await builder.DisposeAsync();
+        builder.SetPackagePaths([typeof(TestPackageBuilderTests).Assembly.Location]);
+
+        _ = await Assert.ThrowsAsync<ObjectDisposedException>(async () => await builder.CreateAsync(cancellationToken));
+        using (Assert.Multiple())
+        {
+            _ = await Assert.That(Directory.Exists(builder.FullPath)).IsFalse();
+            _ = await Assert.That(builder.PackagesDirectoryPath).IsNull();
+        }
+    }
 }

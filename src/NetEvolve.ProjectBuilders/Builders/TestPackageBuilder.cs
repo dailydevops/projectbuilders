@@ -33,6 +33,7 @@ internal sealed class TestPackageBuilder : ITestPackageBuilder
     private readonly ISubdirectoryBuilder _directoy;
     private readonly bool _ownsDirectory;
     internal bool _isInitialized;
+    private volatile bool _disposed;
     private static readonly SemaphoreSlim Lock = new SemaphoreSlim(1, 1);
 
     // A list, because the packages are packed in the order of the paths.
@@ -65,6 +66,7 @@ internal sealed class TestPackageBuilder : ITestPackageBuilder
     }
 
     /// <inheritdoc cref="IObjectBuilder.CreateAsync(CancellationToken)"/>
+    /// <exception cref="ObjectDisposedException">The builder is disposed.</exception>
     /// <exception cref="CommandExecutionException">
     /// <c>dotnet pack</c> failed. The message contains its output, with sensitive values masked.
     /// </exception>
@@ -76,6 +78,9 @@ internal sealed class TestPackageBuilder : ITestPackageBuilder
 
         try
         {
+            // A new folder would never be deleted.
+            ObjectDisposedException.ThrowIf(_disposed, this);
+
             // SetPackagePaths can be called by another user of this builder while it packs.
             string[] pendingPaths;
             lock (_packagePaths)
@@ -190,6 +195,8 @@ internal sealed class TestPackageBuilder : ITestPackageBuilder
     /// <inheritdoc cref="IAsyncDisposable.DisposeAsync"/>
     public async ValueTask DisposeAsync()
     {
+        _disposed = true;
+
         if (_packagesDirectory is not null)
         {
             await _packagesDirectory.DisposeAsync().ConfigureAwait(false);
