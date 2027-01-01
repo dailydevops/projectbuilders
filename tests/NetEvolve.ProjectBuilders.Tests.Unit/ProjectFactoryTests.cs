@@ -639,15 +639,17 @@ public class ProjectFactoryTests
     }
 
     [Test]
-    [Arguments("PB405_TOKEN", "a *** b")]
-    [Arguments("pb405_connectionstring", "a *** b")]
-    [Arguments("PB405_PAT", "a *** b")]
-    [Arguments("PB405_PATH", "a synthetic-inherited b")]
-    public async Task AddSensitiveValues_InheritedVariable_MasksSensitiveNamesOnly(string name, string expected)
+    [Arguments("PB405_TOKEN", true)]
+    [Arguments("pb405_connectionstring", true)]
+    [Arguments("PB405_PAT", true)]
+    [Arguments("PB405_PATH", false)]
+    public async Task AddSensitiveValues_InheritedVariable_MasksSensitiveNamesOnly(string name, bool isMasked)
     {
         var logger = new ListLogger();
         await using var factory = ProjectFactory.Create(logger: logger);
-        Environment.SetEnvironmentVariable(name, "synthetic-inherited");
+        // The cases run in parallel and see each other's variables, so each one needs its own value.
+        var value = $"{name}-value";
+        Environment.SetEnvironmentVariable(name, value);
 
         try
         {
@@ -658,9 +660,9 @@ public class ProjectFactoryTests
             Environment.SetEnvironmentVariable(name, null);
         }
 
-        Track(factory, "TrackStandardOutput", "a synthetic-inherited b");
+        Track(factory, "TrackStandardOutput", $"a {value} b");
 
-        _ = await Assert.That(logger.Messages).IsEquivalentTo([expected]);
+        _ = await Assert.That(logger.Messages).IsEquivalentTo([isMasked ? "a *** b" : $"a {value} b"]);
     }
 
     private static void Track(IProjectFactory factory, string method, string line) =>
