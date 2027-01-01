@@ -608,6 +608,119 @@ public class ProjectFactoryTests
     }
 
     [Test]
+    [Arguments("-rp:ApiKey=synthetic-value")]
+    [Arguments("/rp:ApiKey=synthetic-value")]
+    [Arguments("-restoreProperty:ApiKey=synthetic-value")]
+    [Arguments("--restoreProperty:Name=plain;ApiKey=synthetic-value")]
+    [Arguments("-p=ApiKey=synthetic-value")]
+    [Arguments("--property=ApiKey=synthetic-value")]
+    [Arguments("-rp=ApiKey=synthetic-value")]
+    [Arguments("--property", "ApiKey=synthetic-value")]
+    [Arguments("--property", "Name=plain;ApiKey=synthetic-value")]
+    [Arguments("-property", "ApiKey=synthetic-value")]
+    [Arguments("-p", "ApiKey=synthetic-value")]
+    [Arguments("/p:", "ApiKey=synthetic-value")]
+    [Arguments("--restoreProperty", "ApiKey=synthetic-value")]
+    [Arguments("-rp", "ApiKey=synthetic-value")]
+    public async Task AddSensitiveValues_OtherPropertyForm_MasksValue(params string[] args)
+    {
+        var logger = new ListLogger();
+        await using var factory = ProjectFactory.Create(logger: logger);
+
+        ((ProjectFactory)factory).AddSensitiveValues(args);
+        Track(factory, "TrackStandardOutput", "a synthetic-value b plain");
+
+        _ = await Assert.That(logger.Messages).IsEquivalentTo(["a *** b plain"]);
+    }
+
+    [Test]
+    // dotnet rejects these casings, if the value is a separate argument.
+    [Arguments("-P", "ApiKey=synthetic-value")]
+    [Arguments("--restoreproperty", "ApiKey=synthetic-value")]
+    [Arguments("--property", "Path=synthetic-value")]
+    [Arguments("-t", "ApiKey=synthetic-value")]
+    [Arguments("-p:Name=plain", "ApiKey=synthetic-value")]
+    [Arguments("@missing-431.rsp", "ApiKey=synthetic-value")]
+    public async Task AddSensitiveValues_OtherSeparateArgument_MasksNothing(params string[] args)
+    {
+        var logger = new ListLogger();
+        await using var factory = ProjectFactory.Create(logger: logger);
+
+        ((ProjectFactory)factory).AddSensitiveValues(args);
+        Track(factory, "TrackStandardOutput", "a synthetic-value b");
+
+        _ = await Assert.That(logger.Messages).IsEquivalentTo(["a synthetic-value b"]);
+    }
+
+    [Test]
+    [Arguments("-p:ApiKey=synthetic-value")]
+    [Arguments("  -rp:ApiKey=synthetic-value  ")]
+    [Arguments("\"-p:ApiKey=synthetic-value\"")]
+    [Arguments("# comment\n\n--property\n\n# comment\nApiKey=synthetic-value")]
+    [Arguments("@sub/inner.rsp")]
+    public async Task AddSensitiveValues_ResponseFile_MasksValue(string content, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var logger = new ListLogger();
+        await using var factory = ProjectFactory.Create(logger: logger);
+        // Nested paths are relative to the working directory, and a file may reference itself.
+        _ = factory.DirectoryBuilder.CreateDirectory("sub");
+        await WriteFileAsync(factory, "sub/inner.rsp", "@args.rsp\n-p:ApiKey=synthetic-value", cancellationToken);
+        await WriteFileAsync(factory, "args.rsp", content, cancellationToken);
+
+        ((ProjectFactory)factory).AddSensitiveValues(["@args.rsp"]);
+        Track(factory, "TrackStandardOutput", "a synthetic-value b");
+
+        _ = await Assert.That(logger.Messages).IsEquivalentTo(["a *** b"]);
+    }
+
+    [Test]
+    public async Task BuildAsync_ResponseFileCreatedByFileBuilder_MasksValue(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var logger = new ListLogger();
+        await using var factory = ProjectFactory.Create(logger: logger);
+        await using var responseFile = new ResponseFileBuilder(factory.DirectoryBuilder);
+        _ = factory.AddCSharpProject(project => project.WithDefaults());
+        _ = factory.AddFileBuilder<IFileBuilder, ResponseFileBuilder>(responseFile);
+
+        // The missing target makes dotnet print the value.
+        var result = await factory.BuildAsync(["@args.rsp", "-t:Missing_synthetic-value"], cancellationToken);
+
+        var output = string.Join('\n', logger.Messages) + result.Results[0].Message?.Text;
+        _ = await Assert.That(output).Contains("Missing_***").And.DoesNotContain("synthetic-value");
+    }
+
+    private static async Task WriteFileAsync(
+        IProjectFactory factory,
+        string fileName,
+        string content,
+        CancellationToken cancellationToken
+    )
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        await using var writer = new StreamWriter(factory.DirectoryBuilder.CreateFile(fileName));
+        await writer.WriteAsync(content.AsMemory(), cancellationToken);
+    }
+
+    private sealed class ResponseFileBuilder(ISubdirectoryBuilder directory) : IFileBuilder
+    {
+        public string FullPath => directory.GetFilePath("args.rsp");
+
+        public async ValueTask CreateAsync(CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            await File.WriteAllTextAsync(FullPath, "-p:ApiKey=synthetic-value", cancellationToken);
+        }
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    [Test]
     public async Task AddSensitiveValues_QuotedValueWithSemicolons_MasksWholeValue()
     {
         var logger = new ListLogger();
