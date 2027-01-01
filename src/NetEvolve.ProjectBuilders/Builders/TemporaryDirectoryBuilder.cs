@@ -80,6 +80,13 @@ internal sealed class TemporaryDirectoryBuilder : ITemporaryDirectoryBuilder
         _directory = new DirectoryInfo(directoryPath);
     }
 
+    /// <summary>
+    /// Initializes a new instance of the <see cref="TemporaryDirectoryBuilder"/> class for an existing directory,
+    /// which is deleted when the instance is disposed.
+    /// </summary>
+    /// <param name="directory">The directory to own.</param>
+    internal TemporaryDirectoryBuilder(DirectoryInfo directory) => _directory = directory;
+
     /// <inheritdoc cref="IAsyncDisposable.DisposeAsync"/>
     public ValueTask DisposeAsync()
     {

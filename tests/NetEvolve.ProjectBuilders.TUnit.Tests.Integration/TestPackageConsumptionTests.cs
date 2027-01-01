@@ -116,6 +116,53 @@ public class TestPackageConsumptionTests(TemporaryDirectory directory)
         }
     }
 
+    // The package ID and version stay the same, like in two test runs of a package user.
+    [Test]
+    public async Task BuildAsync_ProjectChangedAndPackedAgain_BuildsAgainstNewPackage(
+        CancellationToken cancellationToken = default
+    )
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        // Arrange
+        const string packageId = "SyntheticRepackedLibrary";
+        var libraryDirectory = directory.CreateDirectory(packageId);
+        var projectPath = libraryDirectory.GetFilePath($"{packageId}.csproj");
+        await File.WriteAllTextAsync(
+            projectPath,
+            """<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>""",
+            cancellationToken
+        );
+
+        foreach (var member in new[] { "First", "Second" })
+        {
+            await File.WriteAllTextAsync(
+                libraryDirectory.GetFilePath("Library.cs"),
+                $"namespace {packageId} {{ public static class Library {{ public const int {member} = 1; }} }}",
+                cancellationToken
+            );
+            await using var packageBuilder = ProjectFactory.CreateTestPackageBuilder();
+            packageBuilder.SetPackagePaths([projectPath]);
+            await packageBuilder.CreateAsync(cancellationToken);
+
+            await using var factory = ProjectFactory.Create(packageBuilder);
+            _ = factory.AddCSharpProject(builder =>
+            {
+                _ = builder.WithTargetFramework(TargetFramework.Net10).AddPackageReference(packageId, "999.999.999");
+                builder.AddCSharpFile(
+                    "Consumer",
+                    $"public static class Consumer {{ public const int Value = {packageId}.Library.{member}; }}"
+                );
+            });
+
+            // Act
+            var result = await factory.BuildAsync(cancellationToken: cancellationToken);
+
+            // Assert
+            _ = await Assert.That(result.HasNoErrorsOrWarnings()).IsTrue();
+        }
+    }
+
     private async Task<(string PackageId, string ProjectPath)> CreateLibraryAsync(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();

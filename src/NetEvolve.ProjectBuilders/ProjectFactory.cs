@@ -87,11 +87,15 @@ public sealed partial class ProjectFactory : IProjectFactory
     private static readonly Regex ResponseFileVariable = new("%([^%]+)%", RegexOptions.CultureInvariant);
 
     private const string RestoreSourcesName = "RestoreAdditionalProjectSources";
+    private const string NuGetPackagesName = "NUGET_PACKAGES";
 
     private readonly ILogger<ProjectFactory> _logger;
     private readonly ITestPackageBuilder? _testPackageBuilder;
     private readonly ISubdirectoryBuilder _tempDirectory;
     private readonly bool _ownsDirectory;
+
+    // Only used with a test package builder, never inside the factory directory, which can outlive the factory.
+    private TemporaryDirectoryBuilder? _packagesDirectory;
     private bool _disposedValue;
     internal readonly List<string> _output;
 
@@ -153,6 +157,14 @@ public sealed partial class ProjectFactory : IProjectFactory
     /// <param name="testPackageBuilder">
     /// The test package builder to use. If its <see cref="IObjectBuilder.FullPath"/> is an existing directory, it is
     /// added as an additional restore source.
+    /// <para>
+    /// With a test package builder, restore and build use an own NuGet packages folder (<c>NUGET_PACKAGES</c>) per
+    /// factory, which replaces an inherited value and is deleted when the factory is disposed. Without it, NuGet
+    /// would keep an earlier package with the same ID and version. Every factory therefore restores all packages of
+    /// the project again, which costs time, downloads and disk space in the temporary directory. To use another
+    /// folder, set <c>NUGET_PACKAGES</c> with <see cref="IProjectFactory.AddEnvironmentVariable"/>. Such a folder
+    /// can bring outdated test packages back.
+    /// </para>
     /// </param>
     /// <param name="directory">
     /// The directory builder to use. A provided directory stays owned by the caller and is not disposed by the
@@ -192,6 +204,10 @@ public sealed partial class ProjectFactory : IProjectFactory
     /// The factory adds the output directory as a restore source, in addition to the sources of <c>nuget.config</c>
     /// files and of the <c>RestoreAdditionalProjectSources</c> environment variable. If <c>nuget.config</c> uses
     /// package source mapping, NuGet ignores this source unless a mapping names it.
+    /// </para>
+    /// <para>
+    /// Because the version is always the same, the factory also uses an own NuGet packages folder, see the
+    /// <c>testPackageBuilder</c> parameter of <see cref="Create"/>.
     /// </para>
     /// </remarks>
     public static ITestPackageBuilder CreateTestPackageBuilder(ISubdirectoryBuilder? directory = null) =>
@@ -614,11 +630,21 @@ public sealed partial class ProjectFactory : IProjectFactory
         }
     }
 
-    // Adds the output directory of the test packages as a restore source, in addition to the configured ones.
+    // With a test package builder, uses an own packages folder and adds the output directory of the test packages.
+    // The packages folder is needed, because all test packages have the same version and NuGet would not replace them.
+    // The output directory is added as a restore source, in addition to the configured ones.
     // A property would replace the sources of the environment variable, so the environment variable is extended.
     internal Dictionary<string, string?> DotNetEnvironmentVariables()
     {
         var variables = new Dictionary<string, string?>(EnvironmentVariables, StringComparer.OrdinalIgnoreCase);
+
+        if (_testPackageBuilder is not null && !variables.ContainsKey(NuGetPackagesName))
+        {
+            // Only accessible for the current user, the packages can come from private feeds.
+            _packagesDirectory ??= new TemporaryDirectoryBuilder(Directory.CreateTempSubdirectory("nuget-packages-"));
+            variables.Add(NuGetPackagesName, _packagesDirectory.FullPath);
+        }
+
         var packageDirectory = _testPackageBuilder?.FullPath;
 
         // A restore fails on a source which does not exist.
@@ -782,6 +808,11 @@ public sealed partial class ProjectFactory : IProjectFactory
                 await Parallel
                     .ForEachAsync(ObjectBuilders, async (file, _) => await file.DisposeAsync().ConfigureAwait(false))
                     .ConfigureAwait(false);
+
+                if (_packagesDirectory is not null)
+                {
+                    await _packagesDirectory.DisposeAsync().ConfigureAwait(false);
+                }
 
                 if (_ownsDirectory)
                 {
