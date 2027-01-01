@@ -28,6 +28,7 @@ using NetEvolve.ProjectBuilders.Abstractions;
 internal sealed class TestPackageBuilder : ITestPackageBuilder
 {
     private readonly ISubdirectoryBuilder _directoy;
+    private readonly bool _ownsDirectory;
     internal bool _isInitialized;
     private static readonly SemaphoreSlim Lock = new SemaphoreSlim(1, 1);
     internal readonly HashSet<string> _packagePaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -39,9 +40,16 @@ internal sealed class TestPackageBuilder : ITestPackageBuilder
     /// Initializes a new instance of the <see cref="TestPackageBuilder"/> class.
     /// </summary>
     /// <param name="directory">
-    /// The output directory where created NuGet packages will be stored.
+    /// The output directory where created NuGet packages will be stored, a new temporary directory if <see langword="null"/>.
     /// </param>
-    internal TestPackageBuilder(ISubdirectoryBuilder directory) => _directoy = directory;
+    /// <param name="ownsDirectory">
+    /// Whether <paramref name="directory"/> is disposed together with this instance.
+    /// </param>
+    internal TestPackageBuilder(ISubdirectoryBuilder? directory, bool ownsDirectory = true)
+    {
+        _directoy = directory ?? new TemporaryDirectoryBuilder();
+        _ownsDirectory = ownsDirectory;
+    }
 
     /// <inheritdoc cref="IObjectBuilder.CreateAsync(CancellationToken)"/>
     /// <exception cref="CommandExecutionException">
@@ -135,5 +143,5 @@ internal sealed class TestPackageBuilder : ITestPackageBuilder
     }
 
     /// <inheritdoc cref="IAsyncDisposable.DisposeAsync"/>
-    public ValueTask DisposeAsync() => _directoy.DisposeAsync();
+    public ValueTask DisposeAsync() => _ownsDirectory ? _directoy.DisposeAsync() : ValueTask.CompletedTask;
 }

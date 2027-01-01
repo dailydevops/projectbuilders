@@ -933,4 +933,42 @@ public class ProjectFactoryTests
             Func<TState, Exception?, string> formatter
         ) => Messages.Add(formatter(state, exception));
     }
+
+    [Test]
+    public async Task CreateTestPackageBuilder_WithoutDirectory_DeletesOwnDirectoryOnDispose(
+        CancellationToken cancellationToken = default
+    )
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var builder = ProjectFactory.CreateTestPackageBuilder();
+        await builder.CreateAsync(cancellationToken);
+        var existedBeforeDispose = Directory.Exists(builder.FullPath);
+
+        await builder.DisposeAsync();
+
+        using (Assert.Multiple())
+        {
+            _ = await Assert.That(existedBeforeDispose).IsTrue();
+            _ = await Assert.That(Directory.Exists(builder.FullPath)).IsFalse();
+        }
+    }
+
+    [Test]
+    public async Task CreateTestPackageBuilder_WithDirectory_KeepsDirectoryOnDispose(
+        CancellationToken cancellationToken = default
+    )
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        await using var directory = new TemporaryDirectoryBuilder();
+        var builder = ProjectFactory.CreateTestPackageBuilder(directory);
+        await builder.CreateAsync(cancellationToken);
+
+        await builder.DisposeAsync();
+
+        using (Assert.Multiple())
+        {
+            _ = await Assert.That(builder.FullPath).IsEqualTo(directory.FullPath);
+            _ = await Assert.That(Directory.Exists(directory.FullPath)).IsTrue();
+        }
+    }
 }

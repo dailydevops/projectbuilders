@@ -167,6 +167,32 @@ public sealed partial class ProjectFactory : IProjectFactory
         ILogger<ProjectFactory>? logger = null
     ) => new ProjectFactory(testPackageBuilder, directory, logger);
 
+    /// <summary>
+    /// Creates the built-in <see cref="ITestPackageBuilder"/>, which packs projects with <c>dotnet pack</c> as
+    /// packages with the version <c>999.999.999</c>.
+    /// </summary>
+    /// <param name="directory">
+    /// The output directory of the packages. A provided directory stays owned by the caller and is not disposed by
+    /// the builder. If not provided, the builder creates a temporary directory and deletes it when it is disposed.
+    /// </param>
+    /// <returns>
+    /// A new instance of <see cref="ITestPackageBuilder"/>. The caller owns and disposes it, also if it is passed to
+    /// <see cref="Create"/>.
+    /// </returns>
+    /// <remarks>
+    /// <para>
+    /// A factory with this builder packs the projects added as project references before it builds. Other projects
+    /// can be packed with <see cref="ITestPackageBuilder.SetPackagePaths"/> and
+    /// <see cref="IObjectBuilder.CreateAsync"/>.
+    /// </para>
+    /// <para>
+    /// The factory does not add the output directory as a restore source. To restore the packages, configure it, for
+    /// example with the <c>RestoreAdditionalProjectSources</c> environment variable.
+    /// </para>
+    /// </remarks>
+    public static ITestPackageBuilder CreateTestPackageBuilder(ISubdirectoryBuilder? directory = null) =>
+        new TestPackageBuilder(directory, ownsDirectory: directory is null);
+
     /// <inheritdoc cref="IProjectFactory.AddEnvironmentVariable"/>
     public IProjectFactory AddEnvironmentVariable(string name, string? value)
     {
