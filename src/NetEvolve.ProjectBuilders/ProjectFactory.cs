@@ -209,6 +209,15 @@ public sealed partial class ProjectFactory : IProjectFactory
     /// refers to this folder, restore it again before building it with <c>--no-restore</c>.
     /// </para>
     /// <para>
+    /// <c>dotnet pack</c> runs in the directory of the packed project, so its <c>global.json</c> applies, with the
+    /// same default environment variables as the build of a factory. A factory also passes the variables of
+    /// <see cref="IProjectFactory.AddEnvironmentVariable"/> and masks their values in the failure message. The own
+    /// <c>NUGET_PACKAGES</c> folder wins over them, and the output directory is appended to
+    /// <c>RestoreAdditionalProjectSources</c>. A packed path is not packed again, so variables of a later factory,
+    /// or of the first one after <see cref="IObjectBuilder.CreateAsync"/> was called directly, do not affect it.
+    /// A custom or wrapping <see cref="ITestPackageBuilder"/> does not receive the variables.
+    /// </para>
+    /// <para>
     /// The factory adds the output directory as a restore source, in addition to the sources of <c>nuget.config</c>
     /// files and of the <c>RestoreAdditionalProjectSources</c> environment variable. If <c>nuget.config</c> uses
     /// package source mapping, NuGet ignores this source unless a mapping names it.
@@ -241,7 +250,7 @@ public sealed partial class ProjectFactory : IProjectFactory
     }
 
     // Values which reach the dotnet commands without AddEnvironmentVariable, recognized by their name.
-    // The directories default to the factory directory, `dotnet pack` runs with other ones.
+    // The directories default to the factory directory, `dotnet pack` runs in the one of the packed project.
     internal void AddSensitiveValues(string[]? args, string? projectDirectory = null, string? workingDirectory = null)
     {
         projectDirectory ??= _tempDirectory.FullPath;
@@ -634,7 +643,11 @@ public sealed partial class ProjectFactory : IProjectFactory
             _testPackageBuilder.SetPackagePaths(lookupPaths);
 
             // Prepare nuget packages for testings
-            await _testPackageBuilder.CreateAsync(cancellationToken).ConfigureAwait(false);
+            // Only the built-in builder takes the environment variables, the public interface has no place for them.
+            var creation = _testPackageBuilder is TestPackageBuilder builtIn
+                ? builtIn.CreateAsync(this, cancellationToken)
+                : _testPackageBuilder.CreateAsync(cancellationToken);
+            await creation.ConfigureAwait(false);
         }
     }
 

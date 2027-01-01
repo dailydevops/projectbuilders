@@ -74,6 +74,19 @@ internal sealed class TestPackageBuilder : ITestPackageBuilder
     {
         cancellationToken.ThrowIfCancellationRequested();
 
+        // Without a factory the defaults of one apply. It does not own the directory and keeps it on dispose.
+        var factory = new ProjectFactory(testPackageBuilder: null, _directoy, logger: null);
+        await using (factory.ConfigureAwait(false))
+        {
+            await CreateAsync(factory, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    // Packs with the environment variables of the factory and masks its sensitive values.
+    internal async ValueTask CreateAsync(ProjectFactory factory, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
         await Lock.WaitAsync(cancellationToken).ConfigureAwait(false);
 
         try
@@ -103,18 +116,20 @@ internal sealed class TestPackageBuilder : ITestPackageBuilder
             {
                 // nuget.exe pack does not support SDK-style projects (NU5049); dotnet pack does,
                 // restoring and building the referenced project as part of packing it.
+                // Absolute, because `dotnet pack` runs in the directory of the project.
+                var projectPath = Path.GetFullPath(packagePath);
                 string[] args =
                 [
                     "pack",
-                    packagePath,
+                    projectPath,
                     "-c",
                     "Debug",
                     "-o",
-                    _directoy.FullPath,
+                    Path.GetFullPath(_directoy.FullPath),
                     "-p:PackageVersion=999.999.999", // To prevent version conflicts during testing
                 ];
 
-                await PackAsync(packagePath, args, cancellationToken).ConfigureAwait(false);
+                await PackAsync(factory, projectPath, args, cancellationToken).ConfigureAwait(false);
                 _ = _packedPaths.Add(packagePath);
             }
 
@@ -126,20 +141,31 @@ internal sealed class TestPackageBuilder : ITestPackageBuilder
         }
     }
 
-    private async Task PackAsync(string packagePath, string[] args, CancellationToken cancellationToken)
+    private async Task PackAsync(
+        ProjectFactory factory,
+        string projectPath,
+        string[] args,
+        CancellationToken cancellationToken
+    )
     {
         cancellationToken.ThrowIfCancellationRequested();
 
+        // The global.json of the packed project applies, as when it is packed in its repository.
+        var projectDirectory = Path.GetDirectoryName(projectPath)!;
         var output = new StringBuilder();
         var error = new StringBuilder();
         var command = Cli.Wrap("dotnet")
             .WithArguments(args)
+            .WithWorkingDirectory(projectDirectory)
             .WithEnvironmentVariables(env =>
             {
-                var variables = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
-                {
-                    { ProjectFactory.NuGetPackagesName, _packagesDirectory!.FullPath },
-                };
+                var variables = new Dictionary<string, string?>(
+                    factory.EnvironmentVariables,
+                    StringComparer.OrdinalIgnoreCase
+                );
+                // The folder of the builder always wins. Removed first, a key with another casing would be kept.
+                _ = variables.Remove(ProjectFactory.NuGetPackagesName);
+                variables.Add(ProjectFactory.NuGetPackagesName, _packagesDirectory!.FullPath);
                 // A package can depend on a package which is packed before.
                 ProjectFactory.AddRestoreSource(variables, _directoy.FullPath);
 
@@ -159,18 +185,13 @@ internal sealed class TestPackageBuilder : ITestPackageBuilder
             return;
         }
 
-        // The factory owns the masking rules. It does not own the given directory, so there is nothing to dispose.
-        var masker = new ProjectFactory(testPackageBuilder: null, _directoy, logger: null);
-        masker.AddSensitiveValues(
-            args: null,
-            projectDirectory: Path.GetDirectoryName(Path.GetFullPath(packagePath)),
-            workingDirectory: Environment.CurrentDirectory
-        );
+        factory.AddSensitiveValues(args: null, projectDirectory, workingDirectory: projectDirectory);
 
         throw new CommandExecutionException(
-            command,
+            // The variables of the command can contain secrets, and loggers can destructure the exception.
+            command.WithEnvironmentVariables(new Dictionary<string, string?>()),
             result.ExitCode,
-            masker.MaskSensitiveValues(
+            factory.MaskSensitiveValues(
                 $"`dotnet pack` failed with exit code {result.ExitCode}.\nCommand: {command}\n{output}\n{error}"
             )
         );
