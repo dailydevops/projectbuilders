@@ -20,6 +20,8 @@ using NetEvolve.ProjectBuilders.Abstractions;
 /// <list type="bullet">
 /// <item><description>Thread-safe package creation with semaphore-based locking</description></item>
 /// <item><description>Deduplication of package paths to avoid redundant processing</description></item>
+/// <item><description>Packs in the order in which the paths are added, so dependencies must be added first</description></item>
+/// <item><description>Restores with an own NuGet packages folder, which is deleted on dispose</description></item>
 /// <item><description>Each call of <c>CreateAsync</c> packs only the paths which are not packed yet</description></item>
 /// </list>
 /// </para>
@@ -32,10 +34,17 @@ internal sealed class TestPackageBuilder : ITestPackageBuilder
     private readonly bool _ownsDirectory;
     internal bool _isInitialized;
     private static readonly SemaphoreSlim Lock = new SemaphoreSlim(1, 1);
-    internal readonly HashSet<string> _packagePaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+    // A list, because the packages are packed in the order of the paths.
+    internal readonly List<string> _packagePaths = [];
 
     // Only accessed while holding Lock.
     private readonly HashSet<string> _packedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+    // Only accessed while holding Lock, except by DisposeAsync.
+    private TemporaryDirectoryBuilder? _packagesDirectory;
+
+    internal string? PackagesDirectoryPath => _packagesDirectory?.FullPath;
 
     /// <inheritdoc cref="IObjectBuilder.FullPath"/>
     public string FullPath => _directoy.FullPath;
@@ -81,6 +90,10 @@ internal sealed class TestPackageBuilder : ITestPackageBuilder
 
             await _directoy.CreateAsync(cancellationToken).ConfigureAwait(false);
 
+            // All test packages have the same version, so the machine-wide folder would keep outdated ones.
+            // Only accessible for the current user, the packages can come from private feeds.
+            _packagesDirectory ??= new TemporaryDirectoryBuilder(Directory.CreateTempSubdirectory("nuget-packages-"));
+
             foreach (var packagePath in pendingPaths.Where(File.Exists))
             {
                 // nuget.exe pack does not support SDK-style projects (NU5049); dotnet pack does,
@@ -116,6 +129,20 @@ internal sealed class TestPackageBuilder : ITestPackageBuilder
         var error = new StringBuilder();
         var command = Cli.Wrap("dotnet")
             .WithArguments(args)
+            .WithEnvironmentVariables(env =>
+            {
+                var variables = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
+                {
+                    { ProjectFactory.NuGetPackagesName, _packagesDirectory!.FullPath },
+                };
+                // A package can depend on a package which is packed before.
+                ProjectFactory.AddRestoreSource(variables, _directoy.FullPath);
+
+                foreach (var (name, value) in variables)
+                {
+                    _ = env.Set(name, value);
+                }
+            })
             .WithStandardOutputPipe(PipeTarget.ToStringBuilder(output))
             .WithStandardErrorPipe(PipeTarget.ToStringBuilder(error))
             .WithValidation(CommandResultValidation.None);
@@ -152,11 +179,25 @@ internal sealed class TestPackageBuilder : ITestPackageBuilder
         {
             foreach (var packagePath in packagePaths.Where(x => !string.IsNullOrWhiteSpace(x)))
             {
-                _ = _packagePaths.Add(packagePath);
+                if (!_packagePaths.Contains(packagePath, StringComparer.OrdinalIgnoreCase))
+                {
+                    _packagePaths.Add(packagePath);
+                }
             }
         }
     }
 
     /// <inheritdoc cref="IAsyncDisposable.DisposeAsync"/>
-    public ValueTask DisposeAsync() => _ownsDirectory ? _directoy.DisposeAsync() : ValueTask.CompletedTask;
+    public async ValueTask DisposeAsync()
+    {
+        if (_packagesDirectory is not null)
+        {
+            await _packagesDirectory.DisposeAsync().ConfigureAwait(false);
+        }
+
+        if (_ownsDirectory)
+        {
+            await _directoy.DisposeAsync().ConfigureAwait(false);
+        }
+    }
 }

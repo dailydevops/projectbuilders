@@ -87,7 +87,7 @@ public sealed partial class ProjectFactory : IProjectFactory
     private static readonly Regex ResponseFileVariable = new("%([^%]+)%", RegexOptions.CultureInvariant);
 
     private const string RestoreSourcesName = "RestoreAdditionalProjectSources";
-    private const string NuGetPackagesName = "NUGET_PACKAGES";
+    internal const string NuGetPackagesName = "NUGET_PACKAGES";
 
     private readonly ILogger<ProjectFactory> _logger;
     private readonly ITestPackageBuilder? _testPackageBuilder;
@@ -199,6 +199,14 @@ public sealed partial class ProjectFactory : IProjectFactory
     /// A factory with this builder packs the projects added as project references before it builds. Other projects
     /// can be packed with <see cref="ITestPackageBuilder.SetPackagePaths"/> and
     /// <see cref="IObjectBuilder.CreateAsync"/>.
+    /// </para>
+    /// <para>
+    /// The projects are packed in the order in which their paths are added. A project which depends on another one
+    /// through a package reference must therefore be added after it. <c>dotnet pack</c> also restores from the
+    /// output directory and uses an own NuGet packages folder (<c>NUGET_PACKAGES</c>) per builder, which replaces an
+    /// inherited value and is deleted when the builder is disposed. Every builder therefore restores all packages
+    /// again, which costs time, downloads and disk space in the temporary directory. The restore of a packed project
+    /// refers to this folder, restore it again before building it with <c>--no-restore</c>.
     /// </para>
     /// <para>
     /// The factory adds the output directory as a restore source, in addition to the sources of <c>nuget.config</c>
@@ -653,6 +661,14 @@ public sealed partial class ProjectFactory : IProjectFactory
             return variables;
         }
 
+        AddRestoreSource(variables, packageDirectory);
+
+        return variables;
+    }
+
+    // Extends the sources of the given variables, else of the inherited ones.
+    internal static void AddRestoreSource(Dictionary<string, string?> variables, string directory)
+    {
         // Names of inherited variables are case-sensitive on Linux, MSBuild property names are not.
         var name = Environment
             .GetEnvironmentVariables()
@@ -665,9 +681,7 @@ public sealed partial class ProjectFactory : IProjectFactory
             sources = Environment.GetEnvironmentVariable(name);
         }
 
-        variables[name] = string.IsNullOrWhiteSpace(sources) ? packageDirectory : $"{sources};{packageDirectory}";
-
-        return variables;
+        variables[name] = string.IsNullOrWhiteSpace(sources) ? directory : $"{sources};{directory}";
     }
 
     private async Task<CommandResult> ExecuteDotNetCommandAsync(
