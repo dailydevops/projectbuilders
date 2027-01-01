@@ -842,11 +842,35 @@ public class ProjectFactoryTests
     }
 
     [Test]
+    [Arguments("-p:Name=plain,ApiKey=synthetic-value", "a synthetic-value b")]
+    [Arguments("-p:ApiKey=synthetic,value", "a value b")]
+    [Arguments("-p:ApiKey=synthetic,value", "a synthetic,value b")]
+    [Arguments("-p:ApiKey=synthetic,=value", "a value b")]
+    [Arguments("-p:ApiKey=synthetic,part=value", "a synthetic,part=value b")]
+    [Arguments("-p:ApiKey=synthetic\",Name=value", "a synthetic,Name=value b")]
+    [Arguments("-p:ApiKey=synthetic\",Name=value", "a value b")]
+    [Arguments("-p:Name=\\\"plain,ApiKey=synthetic-value\\\"", "a synthetic-value\" b")]
+    [Arguments("-p:ApiKey=synthetic\\\"value", "a synthetic\"value b")]
+    [Arguments("-p:ApiKey=syn\"thetic,val\"ue", "a synthetic,value b")]
+    [Arguments("-p:ApiKey=\"synthetic\"\"left,over\"", "a left,over b")]
+    public async Task AddSensitiveValues_CommaSeparatedProperties_MasksSensitiveValue(string arg, string line)
+    {
+        var logger = new ListLogger();
+        await using var factory = ProjectFactory.Create(logger: logger);
+
+        ((ProjectFactory)factory).AddSensitiveValues([arg]);
+        Track(factory, "TrackStandardOutput", line);
+
+        _ = await Assert.That(logger.Messages).IsEquivalentTo(["a *** b"]);
+    }
+
+    [Test]
     [Arguments("-p:Path=synthetic-value")]
     [Arguments("-p:PATTERN=synthetic-value")]
     [Arguments("-p:ApiKey=")]
     [Arguments("-p:ApiKey=\"\"")]
     [Arguments("-p:ApiKey=plain-other;Name=synthetic-value")]
+    [Arguments("-p:ApiKey=plain-other,Name=synthetic-value")]
     [Arguments("-t:ApiKey=synthetic-value")]
     [Arguments("ApiKey=synthetic-value")]
     public async Task AddSensitiveValues_OtherArgument_MasksNothing(string arg)
