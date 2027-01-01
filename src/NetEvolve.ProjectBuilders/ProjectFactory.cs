@@ -187,8 +187,12 @@ public sealed partial class ProjectFactory : IProjectFactory
     }
 
     // Values which reach the dotnet commands without AddEnvironmentVariable, recognized by their name.
-    internal void AddSensitiveValues(string[]? args)
+    // The directories default to the factory directory, `dotnet pack` runs with other ones.
+    internal void AddSensitiveValues(string[]? args, string? projectDirectory = null, string? workingDirectory = null)
     {
+        projectDirectory ??= _tempDirectory.FullPath;
+        workingDirectory ??= _tempDirectory.FullPath;
+
         foreach (DictionaryEntry variable in Environment.GetEnvironmentVariables())
         {
             if (SensitiveName.IsMatch((string)variable.Key))
@@ -198,13 +202,15 @@ public sealed partial class ProjectFactory : IProjectFactory
         }
 
         var automaticArguments = ExpandResponseFiles(
-            AutomaticResponseFiles().Select(path => "@" + path),
+            AutomaticResponseFiles(projectDirectory).Select(path => "@" + path),
             new HashSet<string>(StringComparer.Ordinal),
+            workingDirectory,
             ReadMSBuildArguments
         );
         var explicitArguments = ExpandResponseFiles(
             args ?? [],
             new HashSet<string>(StringComparer.Ordinal),
+            workingDirectory,
             ReadCliArguments
         );
 
@@ -230,15 +236,11 @@ public sealed partial class ProjectFactory : IProjectFactory
     // The files dotnet reads without being asked to: MSBuild.rsp of the project directory and the nearest
     // Directory.Build.rsp. MSBuild.rsp in the .NET SDK directory is not evaluated, finding that directory
     // would start additional dotnet processes on every build.
-    private IEnumerable<string> AutomaticResponseFiles()
+    private static IEnumerable<string> AutomaticResponseFiles(string projectDirectory)
     {
-        yield return Path.Combine(_tempDirectory.FullPath, "MSBuild.rsp");
+        yield return Path.Combine(projectDirectory, "MSBuild.rsp");
 
-        for (
-            var directory = new DirectoryInfo(_tempDirectory.FullPath);
-            directory is not null;
-            directory = directory.Parent
-        )
+        for (var directory = new DirectoryInfo(projectDirectory); directory is not null; directory = directory.Parent)
         {
             var path = Path.Combine(directory.FullName, "Directory.Build.rsp");
             if (File.Exists(path))
@@ -250,9 +252,10 @@ public sealed partial class ProjectFactory : IProjectFactory
     }
 
     // Reads `@file` arguments like dotnet does, also in nested files the path is relative to the working directory.
-    private IEnumerable<string> ExpandResponseFiles(
+    private static IEnumerable<string> ExpandResponseFiles(
         IEnumerable<string> args,
         HashSet<string> openFiles,
+        string workingDirectory,
         Func<string, string[], IEnumerable<string>> readArguments
     )
     {
@@ -260,7 +263,7 @@ public sealed partial class ProjectFactory : IProjectFactory
         {
             var path =
                 arg.Length > 1 && arg[0] == '@'
-                    ? Path.GetFullPath(Path.Combine(_tempDirectory.FullPath, arg.Substring(1).Trim('"')))
+                    ? Path.GetFullPath(Path.Combine(workingDirectory, arg.Substring(1).Trim('"')))
                     : null;
 
             if (path is null || !File.Exists(path))
@@ -286,7 +289,14 @@ public sealed partial class ProjectFactory : IProjectFactory
                 lines = [];
             }
 
-            foreach (var argument in ExpandResponseFiles(readArguments(path, lines), openFiles, readArguments))
+            foreach (
+                var argument in ExpandResponseFiles(
+                    readArguments(path, lines),
+                    openFiles,
+                    workingDirectory,
+                    readArguments
+                )
+            )
             {
                 yield return argument;
             }
@@ -736,7 +746,7 @@ public sealed partial class ProjectFactory : IProjectFactory
         AppendOutput(message);
     }
 
-    private string MaskSensitiveValues(string text) => MaskSensitiveValues(text, 0, text.Length);
+    internal string MaskSensitiveValues(string text) => MaskSensitiveValues(text, 0, text.Length);
 
     // Returns the masked part of the text between from and to.
     // All occurrences are located in the unmodified text, so overlapping values do not leave a remainder behind.

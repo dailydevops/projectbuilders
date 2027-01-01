@@ -1,6 +1,8 @@
 ﻿namespace NetEvolve.ProjectBuilders.Builders;
 
+using System.Text;
 using CliWrap;
+using CliWrap.Exceptions;
 using NetEvolve.Arguments;
 using NetEvolve.ProjectBuilders.Abstractions;
 
@@ -42,6 +44,9 @@ internal sealed class TestPackageBuilder : ITestPackageBuilder
     internal TestPackageBuilder(ISubdirectoryBuilder directory) => _directoy = directory;
 
     /// <inheritdoc cref="IObjectBuilder.CreateAsync(CancellationToken)"/>
+    /// <exception cref="CommandExecutionException">
+    /// <c>dotnet pack</c> failed. The message contains its output, with sensitive values masked.
+    /// </exception>
     public async ValueTask CreateAsync(CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -72,7 +77,7 @@ internal sealed class TestPackageBuilder : ITestPackageBuilder
                     "-p:PackageVersion=999.999.999", // To prevent version conflicts during testing
                 ];
 
-                _ = await Cli.Wrap("dotnet").WithArguments(args).ExecuteAsync(cancellationToken).ConfigureAwait(false);
+                await PackAsync(packagePath, args, cancellationToken).ConfigureAwait(false);
             }
 
             _isInitialized = true;
@@ -81,6 +86,42 @@ internal sealed class TestPackageBuilder : ITestPackageBuilder
         {
             _ = Lock.Release();
         }
+    }
+
+    private async Task PackAsync(string packagePath, string[] args, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var output = new StringBuilder();
+        var error = new StringBuilder();
+        var command = Cli.Wrap("dotnet")
+            .WithArguments(args)
+            .WithStandardOutputPipe(PipeTarget.ToStringBuilder(output))
+            .WithStandardErrorPipe(PipeTarget.ToStringBuilder(error))
+            .WithValidation(CommandResultValidation.None);
+
+        var result = await command.ExecuteAsync(cancellationToken).ConfigureAwait(false);
+
+        if (result.ExitCode == 0)
+        {
+            return;
+        }
+
+        // The factory owns the masking rules. It does not own the given directory, so there is nothing to dispose.
+        var masker = new ProjectFactory(testPackageBuilder: null, _directoy, logger: null);
+        masker.AddSensitiveValues(
+            args: null,
+            projectDirectory: Path.GetDirectoryName(Path.GetFullPath(packagePath)),
+            workingDirectory: Environment.CurrentDirectory
+        );
+
+        throw new CommandExecutionException(
+            command,
+            result.ExitCode,
+            masker.MaskSensitiveValues(
+                $"`dotnet pack` failed with exit code {result.ExitCode}.\nCommand: {command}\n{output}\n{error}"
+            )
+        );
     }
 
     public void SetPackagePaths(string[] packagePaths)
