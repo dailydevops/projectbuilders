@@ -27,13 +27,56 @@ public class TestPackageConsumptionTests(TemporaryDirectory directory)
 
         await using var factory = ProjectFactory.Create(packageBuilder);
         _ = factory
-            .AddEnvironmentVariable("RestoreAdditionalProjectSources", packageBuilder.FullPath)
             // The fixed package version must not end up in the global packages folder.
             .AddEnvironmentVariable("NUGET_PACKAGES", factory.DirectoryBuilder.GetFilePath("packages"))
             .AddCSharpProject(builder =>
             {
                 _ = builder.WithTargetFramework(TargetFramework.Net10).AddPackageReference(packageId, "999.999.999");
-                builder.AddCSharpFile("Consumer", "public class Consumer : Library { }");
+                builder.AddCSharpFile("Consumer", $"public class Consumer : {packageId}.Library {{ }}");
+            });
+
+        // Act
+        var result = await factory.BuildAsync(cancellationToken: cancellationToken);
+
+        // Assert
+        _ = await Assert.That(result.HasNoErrorsOrWarnings()).IsTrue();
+    }
+
+    [Test]
+    public async Task BuildAsync_PackedProjectAndConfiguredSource_RestoresFromBoth(
+        CancellationToken cancellationToken = default
+    )
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        // Arrange
+        var (configuredId, configuredProjectPath) = await CreateLibraryAsync(cancellationToken);
+        await using var configuredSource = ProjectFactory.CreateTestPackageBuilder();
+        configuredSource.SetPackagePaths([configuredProjectPath]);
+        await configuredSource.CreateAsync(cancellationToken);
+
+        var (packageId, projectPath) = await CreateLibraryAsync(cancellationToken);
+        await using var packageBuilder = ProjectFactory.CreateTestPackageBuilder();
+        packageBuilder.SetPackagePaths([projectPath]);
+        await packageBuilder.CreateAsync(cancellationToken);
+
+        await using var factory = ProjectFactory.Create(packageBuilder);
+        await factory.DirectoryBuilder.CreateAsync(cancellationToken);
+        await File.WriteAllTextAsync(
+            factory.DirectoryBuilder.GetFilePath("nuget.config"),
+            $"""<configuration><packageSources><add key="synthetic" value="{configuredSource.FullPath}" /></packageSources></configuration>""",
+            cancellationToken
+        );
+        _ = factory
+            // The fixed package version must not end up in the global packages folder.
+            .AddEnvironmentVariable("NUGET_PACKAGES", factory.DirectoryBuilder.GetFilePath("packages"))
+            .AddCSharpProject(builder =>
+            {
+                _ = builder
+                    .WithTargetFramework(TargetFramework.Net10)
+                    .AddPackageReference(packageId, "999.999.999")
+                    .AddPackageReference(configuredId, "999.999.999");
+                builder.AddCSharpFile("Consumer", $"public class Consumer : {packageId}.Library {{ }}");
             });
 
         // Act
@@ -57,7 +100,7 @@ public class TestPackageConsumptionTests(TemporaryDirectory directory)
         _ = factory.AddCSharpProject(builder =>
         {
             _ = builder.WithTargetFramework(TargetFramework.Net10).AddProjectReference(projectPath);
-            builder.AddCSharpFile("Consumer", "public class Consumer : Library { }");
+            builder.AddCSharpFile("Consumer", $"public class Consumer : {packageId}.Library {{ }}");
         });
 
         // Act
@@ -88,7 +131,7 @@ public class TestPackageConsumptionTests(TemporaryDirectory directory)
         );
         await File.WriteAllTextAsync(
             libraryDirectory.GetFilePath("Library.cs"),
-            "public class Library { }",
+            $"namespace {packageId} {{ public class Library {{ }} }}",
             cancellationToken
         );
 

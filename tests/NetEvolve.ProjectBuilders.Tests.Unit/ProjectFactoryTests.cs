@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
@@ -971,4 +972,77 @@ public class ProjectFactoryTests
             _ = await Assert.That(Directory.Exists(directory.FullPath)).IsTrue();
         }
     }
+
+    [Test]
+    [Arguments(null, null)]
+    [Arguments("synthetic-factory-source", "synthetic-inherited-source")]
+    [Arguments(null, "synthetic-inherited-source")]
+    [NotInParallel(RestoreSources)]
+    public async Task DotNetEnvironmentVariables_WithPackageFolder_KeepsConfiguredSources(
+        string? factoryValue,
+        string? inheritedValue,
+        CancellationToken cancellationToken = default
+    )
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        await using var packageBuilder = ProjectFactory.CreateTestPackageBuilder();
+        await packageBuilder.CreateAsync(cancellationToken);
+        await using var factory = (ProjectFactory)ProjectFactory.Create(packageBuilder);
+        if (factoryValue is not null)
+        {
+            // Another casing must not result in a second variable.
+            _ = factory.AddEnvironmentVariable(RestoreSources.ToUpperInvariant(), factoryValue);
+        }
+
+        var previous = Environment.GetEnvironmentVariable(RestoreSources);
+        Environment.SetEnvironmentVariable(RestoreSources, null);
+        // Inherited with another casing, too.
+        const string inheritedName = "restoreadditionalprojectsources";
+        Environment.SetEnvironmentVariable(inheritedName, inheritedValue);
+        try
+        {
+            var first = factory.DotNetEnvironmentVariables();
+            var second = factory.DotNetEnvironmentVariables();
+
+            var configured = factoryValue ?? inheritedValue;
+            var expected = configured is null ? packageBuilder.FullPath : $"{configured};{packageBuilder.FullPath}";
+            using (Assert.Multiple())
+            {
+                _ = await Assert.That(first[RestoreSources]).IsEqualTo(expected);
+                _ = await Assert.That(second[RestoreSources]).IsEqualTo(expected);
+                _ = await Assert
+                    .That(first.Keys.Count(x => x.Equals(RestoreSources, StringComparison.OrdinalIgnoreCase)))
+                    .IsEqualTo(1);
+            }
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(inheritedName, null);
+            Environment.SetEnvironmentVariable(RestoreSources, previous);
+        }
+    }
+
+    [Test]
+    public async Task DotNetEnvironmentVariables_WithoutPackageBuilder_AddsNoSource()
+    {
+        await using var factory = (ProjectFactory)ProjectFactory.Create();
+
+        var variables = factory.DotNetEnvironmentVariables();
+
+        _ = await Assert.That(variables.ContainsKey(RestoreSources)).IsFalse();
+    }
+
+    // A restore fails on a source which does not exist.
+    [Test]
+    public async Task DotNetEnvironmentVariables_PackageFolderNotCreated_AddsNoSource()
+    {
+        await using var packageBuilder = ProjectFactory.CreateTestPackageBuilder();
+        await using var factory = (ProjectFactory)ProjectFactory.Create(packageBuilder);
+
+        var variables = factory.DotNetEnvironmentVariables();
+
+        _ = await Assert.That(variables.ContainsKey(RestoreSources)).IsFalse();
+    }
+
+    private const string RestoreSources = "RestoreAdditionalProjectSources";
 }
