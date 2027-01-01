@@ -72,8 +72,14 @@ public sealed partial class ProjectFactory : IProjectFactory
         RegexOptions.CultureInvariant
     );
 
-    // Splits at ';' outside of quotes, a single unpaired quote is an ordinary character.
-    private static readonly Regex PropertyPair = new("(\"[^\"]*\"|[^;])+", RegexOptions.CultureInvariant);
+    // Splits like MSBuild at ',' and ';' outside of quotes, `\"` is no quote. An unpaired quote is captured as "open".
+    private static readonly Regex PropertyPair = new(
+        @"(\\\\|\\""|""(?>\\\\|\\""|[^""])*""|(?<open>"")|[^;,""])+",
+        RegexOptions.CultureInvariant
+    );
+
+    // A quote with its leading backslashes, MSBuild halves them and keeps the quote only if their number is odd.
+    private static readonly Regex Quote = new(@"\\*""", RegexOptions.CultureInvariant);
 
     // MSBuild splits a line of its response files at whitespace outside of quotes.
     private static readonly Regex ResponseFileArgument = new("(\"[^\"]*\"?|[^\\s\"])+", RegexOptions.CultureInvariant);
@@ -329,23 +335,46 @@ public sealed partial class ProjectFactory : IProjectFactory
 
     private void AddSensitiveProperties(string properties)
     {
-        // A part without '=' belongs to the value of the property before it.
+        // A part without a property name belongs to the value of the property before it.
         var isSensitive = false;
+        // After an unpaired quote MSBuild does not split at ',', so the following parts can belong to the value.
+        var isOpenQuote = false;
         foreach (Match pair in PropertyPair.Matches(properties))
         {
             var separator = pair.Value.IndexOf('=', StringComparison.Ordinal);
-            if (separator >= 0)
+            if (separator > 0 && !isOpenQuote)
             {
                 isSensitive = SensitiveName.IsMatch(pair.Value.AsSpan(0, separator));
             }
 
-            if (isSensitive)
+            if (!isSensitive)
             {
-                var value = pair.Value.AsSpan(separator + 1).Trim().Trim('"').ToString();
-                AddSensitiveValue(value);
-                // MSBuild decodes escaped characters, e.g. %3B, before it prints the value.
-                AddSensitiveValue(Uri.UnescapeDataString(value));
+                continue;
             }
+
+            isOpenQuote |= pair.Groups["open"].Success;
+
+            var value = pair.Value.Substring(separator + 1);
+            // MSBuild rejects some values with `""` and prints only a part of them.
+            Array.ForEach(value.Split("\"\""), AddPropertyValue);
+            AddPropertyValue(value);
+            // Also the rest as written, the value can be meant to contain separators.
+            AddPropertyValue(properties.Substring(pair.Index + separator + 1));
+        }
+    }
+
+    // MSBuild removes quotes and decodes escaped characters, e.g. %3B, before it prints a value.
+    private void AddPropertyValue(string value)
+    {
+        value = value.Trim();
+        var unquoted = Quote.Replace(value, quote =>
+            new string('\\', (quote.Length - 1) / 2) + (quote.Length % 2 == 0 ? "\"" : "")
+        );
+
+        foreach (var candidate in new[] { value.Trim('"'), unquoted })
+        {
+            AddSensitiveValue(candidate);
+            AddSensitiveValue(Uri.UnescapeDataString(candidate));
         }
     }
 
