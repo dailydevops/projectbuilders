@@ -1,5 +1,6 @@
 ﻿namespace NetEvolve.ProjectBuilders.TUnit.Tests.Integration.Builders;
 
+using System;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
@@ -33,11 +34,12 @@ public class TestPackageBuilderTests(TemporaryDirectory directory)
         var outputDirectory = directory.CreateDirectory(
             $"{nameof(CreateAsync_WithRealBuiltProject_PacksNuGetPackage)}Output"
         );
-        await using var packageBuilder = new TestPackageBuilder(outputDirectory);
+        await using var packageBuilder = new TestPackageBuilder(outputDirectory, ownsDirectory: false);
         packageBuilder.SetPackagePaths([otherProjectPath]);
 
         // Act
         await packageBuilder.CreateAsync(cancellationToken);
+        var packagesDirectory = packageBuilder.PackagesDirectoryPath;
 
         // Assert - the fixed test version (999.999.999) prevents version conflicts between runs.
         var packages = Directory.GetFiles(outputDirectory.FullPath, "*.nupkg");
@@ -45,6 +47,22 @@ public class TestPackageBuilderTests(TemporaryDirectory directory)
         {
             _ = await Assert.That(packages).HasSingleItem();
             _ = await Assert.That(packages[0]).Contains("999.999.999");
+            _ = await Assert.That(Directory.Exists(packagesDirectory)).IsTrue();
+        }
+
+        if (!OperatingSystem.IsWindows())
+        {
+            _ = await Assert
+                .That(File.GetUnixFileMode(packagesDirectory!))
+                .IsEqualTo(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+
+        await packageBuilder.DisposeAsync();
+
+        using (Assert.Multiple())
+        {
+            _ = await Assert.That(Directory.Exists(packagesDirectory)).IsFalse();
+            _ = await Assert.That(Directory.Exists(outputDirectory.FullPath)).IsTrue();
         }
     }
 }

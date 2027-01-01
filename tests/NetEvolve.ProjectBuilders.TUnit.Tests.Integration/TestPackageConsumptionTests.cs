@@ -2,6 +2,7 @@ namespace NetEvolve.ProjectBuilders.TUnit.Tests.Integration;
 
 using System;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using NetEvolve.ProjectBuilders;
@@ -191,6 +192,61 @@ public class TestPackageConsumptionTests(TemporaryDirectory directory)
 
             // Assert
             _ = await Assert.That(result.HasNoErrorsOrWarnings()).IsTrue();
+        }
+    }
+
+    // The dependency is changed and packed again under the same ID and version, like in two test runs.
+    [Test]
+    public async Task CreateAsync_PackageDependsOnEarlierAddedPackage_PacksAgainstCurrentDependency(
+        CancellationToken cancellationToken = default
+    )
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        // Arrange
+        var (dependencyId, dependencyPath) = await CreateLibraryAsync(cancellationToken);
+        var (packageId, projectPath) = await CreateLibraryAsync(cancellationToken);
+        await File.WriteAllTextAsync(
+            projectPath,
+            $"""<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="{dependencyId}" Version="999.999.999" /></ItemGroup></Project>""",
+            cancellationToken
+        );
+        var globalPackages = Environment.GetEnvironmentVariable("NUGET_PACKAGES")
+            ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".nuget", "packages");
+
+        foreach (var member in new[] { "First", "Second" })
+        {
+            await File.WriteAllTextAsync(
+                Path.Combine(Path.GetDirectoryName(dependencyPath)!, "Library.cs"),
+                $"namespace {dependencyId} {{ public static class Library {{ public const int {member} = 1; }} }}",
+                cancellationToken
+            );
+            await File.WriteAllTextAsync(
+                Path.Combine(Path.GetDirectoryName(projectPath)!, "Library.cs"),
+                $"namespace {packageId} {{ public static class Library {{ public const int Value = {dependencyId}.Library.{member}; }} }}",
+                cancellationToken
+            );
+            await using var packageBuilder = ProjectFactory.CreateTestPackageBuilder();
+            packageBuilder.SetPackagePaths([dependencyPath]);
+            packageBuilder.SetPackagePaths([projectPath]);
+
+            // Act
+            await packageBuilder.CreateAsync(cancellationToken);
+
+            // Assert
+            using (Assert.Multiple())
+            {
+                _ = await Assert
+                    .That(File.Exists(Path.Combine(packageBuilder.FullPath, $"{packageId}.999.999.999.nupkg")))
+                    .IsTrue();
+                _ = await Assert
+                    .That(
+                        Directory
+                            .EnumerateDirectories(globalPackages)
+                            .Any(x => x.EndsWith(dependencyId, StringComparison.OrdinalIgnoreCase))
+                    )
+                    .IsFalse();
+            }
         }
     }
 

@@ -35,6 +35,10 @@ public interface ITestPackageBuilder : IObjectBuilder
     /// Paths added after <see cref="IObjectBuilder.CreateAsync"/> are packed by the next call of it.
     /// </para>
     /// <para>
+    /// The built-in builder packs in the order in which the paths are added. Add the dependencies of a project
+    /// before the project itself.
+    /// </para>
+    /// <para>
     /// Duplicate paths are automatically handled and will not be processed twice. Empty or
     /// whitespace paths are silently ignored.
     /// </para>
