@@ -582,6 +582,89 @@ public class ProjectFactoryTests
         _ = await Assert.That(sarif.Results.Select(x => x.Message!.Text!)).IsEquivalentTo([" first", " second"]);
     }
 
+    [Test]
+    [Arguments("-p:ApiKey=synthetic-value")]
+    [Arguments("/p:GH_TOKEN=synthetic-value")]
+    [Arguments("-property:ClientSecret=synthetic-value")]
+    [Arguments("/property:DbPassword=synthetic-value")]
+    [Arguments("--property:Credential=synthetic-value")]
+    [Arguments("--p:ConnectionString=synthetic-value")]
+    [Arguments("-P:pat=synthetic-value")]
+    [Arguments("-p:PAT_AZURE=synthetic-value")]
+    [Arguments("-p:Name=plain;GH_PAT=synthetic-value")]
+    [Arguments("-p:ApiKey=other;synthetic-value")]
+    [Arguments("-p:ConnectionString=\"synthetic-value\";Name=plain")]
+    [Arguments("-p:Name=it\"s;ApiKey=synthetic-value")]
+    [Arguments("-p:ApiKey=synthetic%2Dvalue")]
+    public async Task AddSensitiveValues_SensitiveProperty_MasksValue(string arg)
+    {
+        var logger = new ListLogger();
+        await using var factory = ProjectFactory.Create(logger: logger);
+
+        ((ProjectFactory)factory).AddSensitiveValues([arg]);
+        Track(factory, "TrackStandardOutput", "a synthetic-value b plain");
+
+        _ = await Assert.That(logger.Messages).IsEquivalentTo(["a *** b plain"]);
+    }
+
+    [Test]
+    public async Task AddSensitiveValues_QuotedValueWithSemicolons_MasksWholeValue()
+    {
+        var logger = new ListLogger();
+        await using var factory = ProjectFactory.Create(logger: logger);
+
+        ((ProjectFactory)factory).AddSensitiveValues(["-p:ConnectionString=\"Server=a;Name=synthetic-value\""]);
+        Track(factory, "TrackStandardOutput", "a Server=a;Name=synthetic-value b");
+
+        _ = await Assert.That(logger.Messages).IsEquivalentTo(["a *** b"]);
+    }
+
+    [Test]
+    [Arguments("-p:Path=synthetic-value")]
+    [Arguments("-p:PATTERN=synthetic-value")]
+    [Arguments("-p:ApiKey=")]
+    [Arguments("-p:ApiKey=\"\"")]
+    [Arguments("-p:ApiKey=plain-other;Name=synthetic-value")]
+    [Arguments("-t:ApiKey=synthetic-value")]
+    [Arguments("ApiKey=synthetic-value")]
+    public async Task AddSensitiveValues_OtherArgument_MasksNothing(string arg)
+    {
+        var logger = new ListLogger();
+        await using var factory = ProjectFactory.Create(logger: logger);
+
+        ((ProjectFactory)factory).AddSensitiveValues([arg]);
+        Track(factory, "TrackStandardOutput", "a synthetic-value b");
+
+        _ = await Assert.That(logger.Messages).IsEquivalentTo(["a synthetic-value b"]);
+    }
+
+    [Test]
+    [Arguments("PB405_TOKEN", true)]
+    [Arguments("pb405_connectionstring", true)]
+    [Arguments("PB405_PAT", true)]
+    [Arguments("PB405_PATH", false)]
+    public async Task AddSensitiveValues_InheritedVariable_MasksSensitiveNamesOnly(string name, bool isMasked)
+    {
+        var logger = new ListLogger();
+        await using var factory = ProjectFactory.Create(logger: logger);
+        // The cases run in parallel and see each other's variables, so each one needs its own value.
+        var value = $"{name}-value";
+        Environment.SetEnvironmentVariable(name, value);
+
+        try
+        {
+            ((ProjectFactory)factory).AddSensitiveValues(null);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(name, null);
+        }
+
+        Track(factory, "TrackStandardOutput", $"a {value} b");
+
+        _ = await Assert.That(logger.Messages).IsEquivalentTo([isMasked ? "a *** b" : $"a {value} b"]);
+    }
+
     private static void Track(IProjectFactory factory, string method, string line) =>
         typeof(ProjectFactory)
             .GetMethod(method, BindingFlags.Instance | BindingFlags.NonPublic)!
