@@ -1044,5 +1044,91 @@ public class ProjectFactoryTests
         _ = await Assert.That(variables.ContainsKey(RestoreSources)).IsFalse();
     }
 
+    [Test]
+    [NotInParallel(NuGetPackages)]
+    public async Task DotNetEnvironmentVariables_WithPackageBuilder_UsesOwnPackagesFolderPerFactory()
+    {
+        var previous = Environment.GetEnvironmentVariable(NuGetPackages);
+        Environment.SetEnvironmentVariable(NuGetPackages, "synthetic-inherited-packages");
+        try
+        {
+            await using var packageBuilder = ProjectFactory.CreateTestPackageBuilder();
+            await using var first = (ProjectFactory)ProjectFactory.Create(packageBuilder);
+            await using var second = (ProjectFactory)ProjectFactory.Create(packageBuilder);
+
+            var folder = first.DotNetEnvironmentVariables()[NuGetPackages]!;
+
+            using (Assert.Multiple())
+            {
+                _ = await Assert.That(Path.IsPathFullyQualified(folder)).IsTrue();
+                _ = await Assert
+                    .That(folder.StartsWith(first.DirectoryBuilder.FullPath, StringComparison.Ordinal))
+                    .IsFalse();
+                _ = await Assert.That(first.DotNetEnvironmentVariables()[NuGetPackages]).IsEqualTo(folder);
+                _ = await Assert.That(second.DotNetEnvironmentVariables()[NuGetPackages]).IsNotEqualTo(folder);
+            }
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(NuGetPackages, previous);
+        }
+    }
+
+    [Test]
+    public async Task DotNetEnvironmentVariables_WithPackagesFolderOfCaller_KeepsIt()
+    {
+        await using var packageBuilder = ProjectFactory.CreateTestPackageBuilder();
+        await using var factory = (ProjectFactory)ProjectFactory.Create(packageBuilder);
+        _ = factory.AddEnvironmentVariable(NuGetPackages, "synthetic-packages");
+
+        var variables = factory.DotNetEnvironmentVariables();
+
+        _ = await Assert.That(variables[NuGetPackages]).IsEqualTo("synthetic-packages");
+    }
+
+    [Test]
+    public async Task DotNetEnvironmentVariables_WithoutPackageBuilder_KeepsPackagesFolder()
+    {
+        await using var factory = (ProjectFactory)ProjectFactory.Create();
+
+        var variables = factory.DotNetEnvironmentVariables();
+
+        _ = await Assert.That(variables.ContainsKey(NuGetPackages)).IsFalse();
+    }
+
+    [Test]
+    public async Task DisposeAsync_WithPackagesFolder_DeletesItWithoutFollowingLinks(
+        CancellationToken cancellationToken = default
+    )
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        await using var directory = new TemporaryDirectoryBuilder();
+        await using var target = new TemporaryDirectoryBuilder();
+        await target.CreateAsync(cancellationToken);
+        await File.WriteAllTextAsync(target.GetFilePath("keep.txt"), "synthetic", cancellationToken);
+        await using var packageBuilder = ProjectFactory.CreateTestPackageBuilder();
+        var factory = (ProjectFactory)ProjectFactory.Create(packageBuilder, directory);
+        var folder = factory.DotNetEnvironmentVariables()[NuGetPackages]!;
+        _ = Directory.CreateDirectory(folder);
+        try
+        {
+            _ = Directory.CreateSymbolicLink(Path.Combine(folder, "link"), target.FullPath);
+        }
+        catch (IOException ex) when (OperatingSystem.IsWindows())
+        {
+            await factory.DisposeAsync();
+            Skip.Test($"Creating symbolic links requires a privilege on Windows: {ex.Message}");
+        }
+
+        await factory.DisposeAsync();
+
+        using (Assert.Multiple())
+        {
+            _ = await Assert.That(Directory.Exists(folder)).IsFalse();
+            _ = await Assert.That(File.Exists(target.GetFilePath("keep.txt"))).IsTrue();
+        }
+    }
+
+    private const string NuGetPackages = "NUGET_PACKAGES";
     private const string RestoreSources = "RestoreAdditionalProjectSources";
 }
