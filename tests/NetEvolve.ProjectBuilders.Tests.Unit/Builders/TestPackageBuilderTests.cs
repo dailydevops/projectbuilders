@@ -186,4 +186,50 @@ public class TestPackageBuilderTests
             Environment.SetEnvironmentVariable(variableName, null);
         }
     }
+
+    [Test]
+    public async Task CreateAsync_WithPathsAddedAfterFirstCall_PacksOnlyTheNewPaths(
+        CancellationToken cancellationToken = default
+    )
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        await using var projects = new TemporaryDirectoryBuilder();
+        await projects.CreateAsync(cancellationToken);
+        await using var directory = new TemporaryDirectoryBuilder();
+        await using var builder = new TestPackageBuilder(directory);
+
+        builder.SetPackagePaths([await CreateMarkerProjectAsync(projects, "first", cancellationToken)]);
+        await builder.CreateAsync(cancellationToken);
+        builder.SetPackagePaths([await CreateMarkerProjectAsync(projects, "second", cancellationToken)]);
+        await builder.CreateAsync(cancellationToken);
+
+        var packed = await File.ReadAllLinesAsync(directory.GetFilePath("packed.log"), cancellationToken);
+        _ = await Assert.That(string.Join(',', packed)).IsEqualTo("first,second");
+    }
+
+    // Each `dotnet pack` appends the name to a log. Needs no SDK, restore or network.
+    private static async Task<string> CreateMarkerProjectAsync(
+        TemporaryDirectoryBuilder directory,
+        string name,
+        CancellationToken cancellationToken
+    )
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var path = directory.GetFilePath($"{name}.proj");
+        await File.WriteAllTextAsync(
+            path,
+            $"""
+            <Project>
+              <Target Name="Restore" />
+              <Target Name="Pack">
+                <WriteLinesToFile File="$(PackageOutputPath)/packed.log" Lines="{name}" />
+              </Target>
+            </Project>
+            """,
+            cancellationToken
+        );
+
+        return path;
+    }
 }

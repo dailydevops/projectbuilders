@@ -20,6 +20,7 @@ using NetEvolve.ProjectBuilders.Abstractions;
 /// <list type="bullet">
 /// <item><description>Thread-safe package creation with semaphore-based locking</description></item>
 /// <item><description>Deduplication of package paths to avoid redundant processing</description></item>
+/// <item><description>Each call of <c>CreateAsync</c> packs only the paths which are not packed yet</description></item>
 /// </list>
 /// </para>
 /// </remarks>
@@ -32,6 +33,9 @@ internal sealed class TestPackageBuilder : ITestPackageBuilder
     internal bool _isInitialized;
     private static readonly SemaphoreSlim Lock = new SemaphoreSlim(1, 1);
     internal readonly HashSet<string> _packagePaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+    // Only accessed while holding Lock.
+    private readonly HashSet<string> _packedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
     /// <inheritdoc cref="IObjectBuilder.FullPath"/>
     public string FullPath => _directoy.FullPath;
@@ -63,14 +67,21 @@ internal sealed class TestPackageBuilder : ITestPackageBuilder
 
         try
         {
-            if (_isInitialized)
+            // SetPackagePaths can be called by another user of this builder while it packs.
+            string[] pendingPaths;
+            lock (_packagePaths)
+            {
+                pendingPaths = _packagePaths.Where(x => !_packedPaths.Contains(x)).ToArray();
+            }
+
+            if (_isInitialized && pendingPaths.Length == 0)
             {
                 return;
             }
 
             await _directoy.CreateAsync(cancellationToken).ConfigureAwait(false);
 
-            foreach (var packagePath in _packagePaths.Where(File.Exists))
+            foreach (var packagePath in pendingPaths.Where(File.Exists))
             {
                 // nuget.exe pack does not support SDK-style projects (NU5049); dotnet pack does,
                 // restoring and building the referenced project as part of packing it.
@@ -86,6 +97,7 @@ internal sealed class TestPackageBuilder : ITestPackageBuilder
                 ];
 
                 await PackAsync(packagePath, args, cancellationToken).ConfigureAwait(false);
+                _ = _packedPaths.Add(packagePath);
             }
 
             _isInitialized = true;
@@ -136,9 +148,12 @@ internal sealed class TestPackageBuilder : ITestPackageBuilder
     {
         ArgumentNullException.ThrowIfNull(packagePaths);
 
-        foreach (var packagePath in packagePaths.Where(x => !string.IsNullOrWhiteSpace(x)))
+        lock (_packagePaths)
         {
-            _ = _packagePaths.Add(packagePath);
+            foreach (var packagePath in packagePaths.Where(x => !string.IsNullOrWhiteSpace(x)))
+            {
+                _ = _packagePaths.Add(packagePath);
+            }
         }
     }
 
