@@ -39,6 +39,9 @@ internal sealed record ProjectReferenceItem : IReference
     /// </remarks>
     public string Include { get; set; } = default!;
 
+    // The directory a relative include is resolved against, like `dotnet build` does.
+    internal string? ProjectDirectory { get; set; }
+
     /// <inheritdoc cref="IReference.GeneratePathProperty"/>
     public bool GeneratePathProperty { get; set; }
 
@@ -68,7 +71,11 @@ internal sealed record ProjectReferenceItem : IReference
         }
     }
 
-    private string FullPath => Path.GetFullPath(Include);
+    // MSBuild also accepts `\` as directory separator on Unix.
+    private string FullPath =>
+        Path.GetFullPath(
+            Path.Combine(ProjectDirectory ?? string.Empty, Include?.Replace('\\', Path.DirectorySeparatorChar)!)
+        );
 
     /// <inheritdoc cref="IItemGroupItem.GetXElement"/>
     public XElement GetXElement() => this.ToXElement();

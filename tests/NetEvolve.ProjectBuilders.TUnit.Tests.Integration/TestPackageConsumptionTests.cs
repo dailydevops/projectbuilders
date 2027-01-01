@@ -116,6 +116,37 @@ public class TestPackageConsumptionTests(TemporaryDirectory directory)
         }
     }
 
+    [Test]
+    public async Task BuildAsync_RelativeProjectReferenceWithPackageBuilder_PacksReferencedProject(
+        CancellationToken cancellationToken = default
+    )
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        // Arrange
+        var (packageId, projectPath) = await CreateLibraryAsync(cancellationToken);
+        await using var packageBuilder = ProjectFactory.CreateTestPackageBuilder();
+        await using var factory = ProjectFactory.Create(packageBuilder);
+        var include = Path.GetRelativePath(factory.DirectoryBuilder.FullPath, projectPath);
+        _ = factory.AddCSharpProject(builder =>
+        {
+            _ = builder.WithTargetFramework(TargetFramework.Net10).AddProjectReference(include);
+            builder.AddCSharpFile("Consumer", $"public class Consumer : {packageId}.Library {{ }}");
+        });
+
+        // Act
+        var result = await factory.BuildAsync(cancellationToken: cancellationToken);
+
+        // Assert
+        using (Assert.Multiple())
+        {
+            _ = await Assert.That(result.HasNoErrorsOrWarnings()).IsTrue();
+            _ = await Assert
+                .That(File.Exists(Path.Combine(packageBuilder.FullPath, $"{packageId}.999.999.999.nupkg")))
+                .IsTrue();
+        }
+    }
+
     // The package ID and version stay the same, like in two test runs of a package user.
     [Test]
     public async Task BuildAsync_ProjectChangedAndPackedAgain_BuildsAgainstNewPackage(

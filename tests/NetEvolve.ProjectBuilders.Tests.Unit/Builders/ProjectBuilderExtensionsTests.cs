@@ -1,6 +1,7 @@
 ﻿namespace NetEvolve.ProjectBuilders.Tests.Unit.Builders;
 
 using System;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using NetEvolve.ProjectBuilders.Abstractions;
@@ -347,6 +348,29 @@ public class ProjectBuilderExtensionsTests
 
         _ = await Assert.That(xml.Split("<ProjectReference ").Length).IsEqualTo(2);
         _ = await Assert.That(xml).Contains("one");
+    }
+
+    [Test]
+    [Arguments("../One/One.csproj")]
+    [Arguments(@"..\One\One.csproj")]
+    public async Task AddProjectReference_RelativePath_LooksUpRelativeToProjectDirectory(
+        string include,
+        CancellationToken cancellationToken = default
+    )
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        await using var directory = new TemporaryDirectoryBuilder();
+        await using var builder = new ProjectBuilder(directory, Constants.CSharpProjectFileName);
+
+        _ = builder.AddProjectReference(include);
+        var paths = builder.ItemGroup.Items.OfType<IReference>().Single().LookUpPaths.ToArray();
+
+        var expected = Path.GetFullPath(Path.Combine(directory.FullPath, "..", "One", "One"));
+        using (Assert.Multiple())
+        {
+            _ = await Assert.That(paths[0]).IsEqualTo($"{expected}.nuspec");
+            _ = await Assert.That(paths[1]).IsEqualTo($"{expected}.csproj");
+        }
     }
 
     private static async Task<string> CreateProjectXmlAsync(

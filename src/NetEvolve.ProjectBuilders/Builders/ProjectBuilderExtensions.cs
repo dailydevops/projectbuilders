@@ -346,6 +346,7 @@ public static class ProjectBuilderExtensions
         {
             var item = GetOrAddReference<ProjectReferenceItem>(projectBuilder, include, StringComparison.Ordinal);
             item.Include = include;
+            item.ProjectDirectory = Path.GetDirectoryName(projectBuilder.FullPath);
             item.GeneratePathProperty = generatePathProperty;
             item.Aliases = aliases;
             item.IncludeAssets = includeAssets;
