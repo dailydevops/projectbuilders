@@ -756,37 +756,6 @@ public class ProjectFactoryTests
     }
 
     [Test]
-    public async Task AddSensitiveValues_ResponseFileInSdkDirectory_MasksValue(CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-
-        var logger = new ListLogger();
-        await using var factory = ProjectFactory.Create(logger: logger);
-        var sdk = factory.DirectoryBuilder.CreateDirectory("sdk");
-        await WriteFileAsync(factory, "sdk/MSBuild.rsp", "-p:ApiKey=synthetic-value", cancellationToken);
-
-        ((ProjectFactory)factory).AddSensitiveValues(null, sdk.FullPath);
-        Track(factory, "TrackStandardOutput", "a synthetic-value b");
-
-        _ = await Assert.That(logger.Messages).IsEquivalentTo(["a *** b"]);
-    }
-
-    [Test]
-    public async Task GetSdkDirectoryAsync_ReturnsDirectoryWithMSBuild(CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-
-        await using var factory = ProjectFactory.Create();
-
-        // Creates the working directory.
-        _ = factory.DirectoryBuilder.CreateDirectory("sub");
-
-        var directory = await ((ProjectFactory)factory).GetSdkDirectoryAsync(cancellationToken);
-
-        _ = await Assert.That(File.Exists(Path.Combine(directory!, "MSBuild.dll"))).IsTrue();
-    }
-
-    [Test]
     [Arguments("Directory.Build.rsp")]
     [Arguments("MSBuild.rsp")]
     public async Task AddSensitiveValues_UnreadableResponseFile_DoesNotThrow(

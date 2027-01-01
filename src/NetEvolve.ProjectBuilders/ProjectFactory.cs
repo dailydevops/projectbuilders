@@ -181,7 +181,7 @@ public sealed partial class ProjectFactory : IProjectFactory
     }
 
     // Values which reach the dotnet commands without AddEnvironmentVariable, recognized by their name.
-    internal void AddSensitiveValues(string[]? args, string? sdkDirectory = null)
+    internal void AddSensitiveValues(string[]? args)
     {
         foreach (DictionaryEntry variable in Environment.GetEnvironmentVariables())
         {
@@ -192,7 +192,7 @@ public sealed partial class ProjectFactory : IProjectFactory
         }
 
         var automaticArguments = ExpandResponseFiles(
-            AutomaticResponseFiles(sdkDirectory).Select(path => "@" + path),
+            AutomaticResponseFiles().Select(path => "@" + path),
             new HashSet<string>(StringComparer.Ordinal),
             ReadMSBuildArguments
         );
@@ -221,15 +221,11 @@ public sealed partial class ProjectFactory : IProjectFactory
         }
     }
 
-    // The files dotnet reads without being asked to: MSBuild.rsp of the SDK and of the project directory,
-    // and the nearest Directory.Build.rsp.
-    private IEnumerable<string> AutomaticResponseFiles(string? sdkDirectory)
+    // The files dotnet reads without being asked to: MSBuild.rsp of the project directory and the nearest
+    // Directory.Build.rsp. MSBuild.rsp in the .NET SDK directory is not evaluated, finding that directory
+    // would start additional dotnet processes on every build.
+    private IEnumerable<string> AutomaticResponseFiles()
     {
-        if (sdkDirectory is not null)
-        {
-            yield return Path.Combine(sdkDirectory, "MSBuild.rsp");
-        }
-
         yield return Path.Combine(_tempDirectory.FullPath, "MSBuild.rsp");
 
         for (
@@ -435,7 +431,7 @@ public sealed partial class ProjectFactory : IProjectFactory
             .ConfigureAwait(false);
 
         // After the file builders, because they can create response files.
-        AddSensitiveValues(args, await GetSdkDirectoryAsync(cancellationToken).ConfigureAwait(false));
+        AddSensitiveValues(args);
 
         var result = await ExecuteDotNetCommandAsync([Constants.CommandRestore, "-v", "quiet"], cancellationToken)
             .ConfigureAwait(false);
@@ -521,46 +517,6 @@ public sealed partial class ProjectFactory : IProjectFactory
                 ],
             }
         );
-    }
-
-    // The directory of the SDK which global.json selects, or null if there is none.
-    internal async Task<string?> GetSdkDirectoryAsync(CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-
-        var version = (await ReadDotNetOutputAsync("--version", cancellationToken).ConfigureAwait(false)).Trim();
-        var sdks = await ReadDotNetOutputAsync("--list-sdks", cancellationToken).ConfigureAwait(false);
-
-        // Each line looks like `10.0.100 [/usr/share/dotnet/sdk]`.
-        var line = sdks.Split(NewLineSeparator, StringSplitOptions.RemoveEmptyEntries)
-            .FirstOrDefault(x => x.StartsWith(version + " [", StringComparison.Ordinal));
-
-        return line is null ? null : Path.Combine(line[(version.Length + 2)..].TrimEnd().TrimEnd(']'), version);
-    }
-
-    // The output is neither logged nor part of the build output.
-    private async Task<string> ReadDotNetOutputAsync(string argument, CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-
-        var output = new StringBuilder();
-
-        _ = await Cli.Wrap("dotnet")
-            .WithWorkingDirectory(_tempDirectory.FullPath)
-            .WithArguments(argument)
-            .WithEnvironmentVariables(env =>
-            {
-                foreach (var kvp in EnvironmentVariables)
-                {
-                    _ = env.Set(kvp.Key, kvp.Value);
-                }
-            })
-            .WithStandardOutputPipe(PipeTarget.ToStringBuilder(output))
-            .WithValidation(CommandResultValidation.None)
-            .ExecuteAsync(cancellationToken)
-            .ConfigureAwait(false);
-
-        return output.ToString();
     }
 
     private async Task PrepareNuGetPackagesAsync(CancellationToken cancellationToken)
