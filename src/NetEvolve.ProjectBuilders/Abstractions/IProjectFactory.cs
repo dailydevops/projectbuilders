@@ -161,6 +161,10 @@ public interface IProjectFactory : IAsyncDisposable
     /// it contains an error without a rule ID, whose message holds the exit code and the build output.
     /// </para>
     /// <para>
+    /// If the build succeeds without writing a SARIF file, for example with <c>-t:Clean</c> because nothing is
+    /// compiled, the result contains only the diagnostics parsed from the build output.
+    /// </para>
+    /// <para>
     /// At least one project builder must be registered before calling this method, otherwise
     /// an <see cref="ArgumentException"/> is thrown.
     /// </para>
