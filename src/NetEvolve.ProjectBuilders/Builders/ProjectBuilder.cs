@@ -50,18 +50,19 @@ internal sealed class ProjectBuilder : IProjectBuilder
     private readonly string _projectName;
     private const string NameProjectAttributeSdk = "Sdk";
     private const string NamePropertyErrorLog = "ErrorLog";
+    private const string DefaultErrorLog = $"{Constants.OutputFileName},version=2.1";
 
     public string FullPath => Path.Combine(_directory.FullPath, _projectName);
 
-    // The names of the SARIF files a build of this project writes. In a multi-targeted project every inner build
-    // needs its own file, otherwise they overwrite each other.
-    internal string[] ErrorLogFileNames =>
-        TargetFrameworks.Count > 1 ? [.. TargetFrameworks.Select(GetErrorLogFileName)] : [Constants.OutputFileName];
+    // The names of the SARIF files a build of this project can write, as far as known in advance, in the order of
+    // the configured target frameworks. Target frameworks set outside of this builder are not known.
+    internal string[] ErrorLogFileNames => [Constants.OutputFileName, .. TargetFrameworks.Select(GetErrorLogFileName)];
 
     private StringValues TargetFrameworks =>
         PropertyGroup.Items.OfType<TargetFrameworkItem>().FirstOrDefault()?.Values ?? StringValues.Empty;
 
-    private static string GetErrorLogFileName(string? targetFramework) => $"result.{targetFramework}.sarif";
+    private static string GetErrorLogFileName(string? targetFramework) =>
+        $"{Constants.TargetFrameworkOutputFilePrefix}{targetFramework}.sarif";
 
     internal ProjectBuilder(ISubdirectoryBuilder directory, string projectExtension)
     {
@@ -74,7 +75,7 @@ internal sealed class ProjectBuilder : IProjectBuilder
         };
 
         PropertyGroup = new PropertyGroup();
-        PropertyGroup.Add(NamePropertyErrorLog, $"{Constants.OutputFileName},version=2.1");
+        PropertyGroup.Add(NamePropertyErrorLog, DefaultErrorLog);
         ItemGroup = new ItemGroup();
     }
 
@@ -148,9 +149,27 @@ internal sealed class ProjectBuilder : IProjectBuilder
 
         AppendPropertyGroups(project);
         AppendItemGroups(project);
+        AppendErrorLogTarget(project);
 
         return new XDocument(null, project);
     }
+
+    // In a multi-targeted project every inner build needs its own SARIF file, otherwise they overwrite each other.
+    // Decided during the build, because the target frameworks can also come from Directory.Build.props or the
+    // command line. An ErrorLog of the caller is kept.
+    private static void AppendErrorLogTarget(XElement project) =>
+        project.Add(
+            new XElement(
+                "Target",
+                new XAttribute("Name", "_NetEvolveSetErrorLogPerTargetFramework"),
+                new XAttribute("BeforeTargets", "CoreCompile"),
+                new XAttribute("Condition", $"'$(TargetFrameworks)' != '' and '$(ErrorLog)' == '{DefaultErrorLog}'"),
+                new XElement(
+                    "PropertyGroup",
+                    new XElement(NamePropertyErrorLog, $"{GetErrorLogFileName("$(TargetFramework)")},version=2.1")
+                )
+            )
+        );
 
     private void AppendItemGroups(XElement project)
     {
@@ -185,11 +204,6 @@ internal sealed class ProjectBuilder : IProjectBuilder
             if (string.IsNullOrWhiteSpace(value))
             {
                 continue;
-            }
-
-            if (item.Name == NamePropertyErrorLog && TargetFrameworks.Count > 1)
-            {
-                value = $"{GetErrorLogFileName("$(TargetFramework)")},version=2.1";
             }
 
             var element = new XElement(item.Name, value);

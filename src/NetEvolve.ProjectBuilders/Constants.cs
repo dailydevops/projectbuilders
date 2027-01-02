@@ -48,6 +48,12 @@ internal static class Constants
     /// </summary>
     public const string OutputFileName = "result.sarif";
 
+    /// <summary>
+    /// Prefix of the SARIF files of multi-targeted builds, followed by the target framework. Specific enough to
+    /// not match files of the caller, because all matching files are deleted before a build.
+    /// </summary>
+    public const string TargetFrameworkOutputFilePrefix = "netevolve.projectbuilders.result.";
+
 #pragma warning disable IDE1006 // Naming Styles
     /// <summary>
     /// Default XML writer settings for project file generation.
