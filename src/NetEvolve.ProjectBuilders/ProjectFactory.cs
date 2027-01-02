@@ -417,7 +417,9 @@ public sealed partial class ProjectFactory : IProjectFactory
             var separator = pair.Value.IndexOf('=', StringComparison.Ordinal);
             if (separator > 0 && !isOpenQuote)
             {
-                isSensitive = SensitiveName.IsMatch(pair.Value.AsSpan(0, separator));
+                // MSBuild removes quotes from the property name, e.g. `ApiK"ey"` sets ApiKey.
+                var name = pair.Value.Substring(0, separator).Replace("\"", "", StringComparison.Ordinal);
+                isSensitive = SensitiveName.IsMatch(name);
             }
 
             if (!isSensitive)
