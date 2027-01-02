@@ -4,4 +4,9 @@
     <Nullable>warnings</Nullable>
     <TargetFramework>net481</TargetFramework>
   </PropertyGroup>
+  <Target Name="_NetEvolveSetErrorLogPerTargetFramework" BeforeTargets="CoreCompile" Condition="'$(TargetFrameworks)' != '' and '$(ErrorLog)' == 'result.sarif,version=2.1'">
+    <PropertyGroup>
+      <ErrorLog>netevolve.projectbuilders.result.$(TargetFramework).sarif,version=2.1</ErrorLog>
+    </PropertyGroup>
+  </Target>
 </Project>

@@ -405,6 +405,173 @@ public class ProjectFactoryTests(TemporaryDirectory directory)
     }
 
     [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task BuildAsync_MultiTargetingSetOutsideProjectBuilder_ReportsDiagnosticsOfAllTargetFrameworks(
+        bool useBuildProps,
+        CancellationToken cancellationToken = default
+    )
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var subdirectory = directory.CreateDirectory(
+            $"{nameof(BuildAsync_MultiTargetingSetOutsideProjectBuilder_ReportsDiagnosticsOfAllTargetFrameworks)}{useBuildProps}"
+        );
+        await subdirectory.CreateAsync(cancellationToken);
+        if (useBuildProps)
+        {
+            await File.WriteAllTextAsync(
+                subdirectory.GetFilePath("Directory.Build.props"),
+                "<Project><PropertyGroup><TargetFrameworks>net9.0;net10.0</TargetFrameworks></PropertyGroup></Project>",
+                cancellationToken
+            );
+        }
+
+        // A file of the caller, which must neither be deleted nor be read.
+        var callerFile = subdirectory.GetFilePath("result.net9.0.sarif");
+        await File.WriteAllTextAsync(callerFile, "synthetic", cancellationToken);
+        await using var factory = ProjectFactory.Create(directory: subdirectory);
+        _ = factory
+            .AddCSharpProject(projectBuilder =>
+                projectBuilder.AddCSharpFile(
+                    "Sample.cs",
+                    """
+                    #if NET9_0
+                    #warning synthetic
+                    #endif
+                    public class Sample
+                    {
+                    #if NET10_0
+                        public void Run() { int unused; }
+                    #endif
+                    }
+                    """
+                )
+            )
+            .AddGlobalJson(Constants.RuntimeSdkDefault, jsonBuilder =>
+                jsonBuilder.SetRollForward(RollForward.LatestMajor)
+            );
+        string[]? args = useBuildProps ? null : ["-p:TargetFrameworks=\"net9.0;net10.0\""];
+
+        var result = await factory.BuildAsync(args, cancellationToken);
+
+        using (Assert.Multiple())
+        {
+            _ = await Assert.That(result.HasWarning("CS1030")).IsTrue();
+            _ = await Assert.That(result.HasWarning("CS0168")).IsTrue();
+            _ = await Assert.That(await File.ReadAllTextAsync(callerFile, cancellationToken)).IsEqualTo("synthetic");
+        }
+    }
+
+    [Test]
+    public async Task BuildAsync_MultiTargetingOverriddenByArguments_DoesNotReportEarlierBuild(
+        CancellationToken cancellationToken = default
+    )
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var subdirectory = directory.CreateDirectory(
+            nameof(BuildAsync_MultiTargetingOverriddenByArguments_DoesNotReportEarlierBuild)
+        );
+        await using var factory = ProjectFactory.Create(directory: subdirectory);
+        _ = factory
+            .AddCSharpProject(projectBuilder =>
+                projectBuilder
+                    .WithTargetFrameworks(TargetFramework.Net8, TargetFramework.Net9)
+                    .AddCSharpFile(
+                        "Sample.cs",
+                        """
+                        #if NET8_0
+                        #warning synthetic
+                        #endif
+                        public class Sample
+                        {
+                        #if NET10_0
+                            public void Run() { int unused; }
+                        #endif
+                        }
+                        """
+                    )
+            )
+            .AddGlobalJson(Constants.RuntimeSdkDefault, jsonBuilder =>
+                jsonBuilder.SetRollForward(RollForward.LatestMajor)
+            );
+
+        var first = await factory.BuildAsync(cancellationToken: cancellationToken);
+        var second = await factory.BuildAsync(["-p:TargetFrameworks=\"net9.0;net10.0\""], cancellationToken);
+
+        using (Assert.Multiple())
+        {
+            _ = await Assert.That(first.HasWarning("CS1030")).IsTrue();
+            _ = await Assert.That(second.HasWarning("CS1030")).IsFalse();
+            _ = await Assert.That(second.HasWarning("CS0168")).IsTrue();
+        }
+    }
+
+    [Test]
+    public async Task BuildAsync_MultiTargetingWithErrorLogArgument_UsesFileOfCaller(
+        CancellationToken cancellationToken = default
+    )
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var subdirectory = directory.CreateDirectory(
+            nameof(BuildAsync_MultiTargetingWithErrorLogArgument_UsesFileOfCaller)
+        );
+        await using var factory = ProjectFactory.Create(directory: subdirectory);
+        _ = factory
+            .AddCSharpProject(projectBuilder =>
+                projectBuilder.WithTargetFrameworks(TargetFramework.Net9, TargetFramework.Net10)
+            )
+            .AddGlobalJson(Constants.RuntimeSdkDefault, jsonBuilder =>
+                jsonBuilder.SetRollForward(RollForward.LatestMajor)
+            );
+
+        var result = await factory.BuildAsync(["-p:ErrorLog=caller.sarif%2Cversion=2.1"], cancellationToken);
+
+        using (Assert.Multiple())
+        {
+            _ = await Assert.That(result.HasErrors()).IsFalse();
+            _ = await Assert.That(File.Exists(subdirectory.GetFilePath("caller.sarif"))).IsTrue();
+            _ = await Assert.That(Directory.GetFiles(subdirectory.FullPath, "*.sarif").Length).IsEqualTo(1);
+        }
+    }
+
+    [Test]
+    public async Task BuildAsync_FailsAfterCompileWithoutDiagnostic_ReportsError(
+        CancellationToken cancellationToken = default
+    )
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var subdirectory = directory.CreateDirectory(
+            nameof(BuildAsync_FailsAfterCompileWithoutDiagnostic_ReportsError)
+        );
+        await subdirectory.CreateAsync(cancellationToken);
+        await File.WriteAllTextAsync(
+            subdirectory.GetFilePath("Directory.Build.targets"),
+            """
+            <Project>
+              <Target Name="FailAfterCompile" AfterTargets="CoreCompile">
+                <Error Text="synthetic error" />
+              </Target>
+            </Project>
+            """,
+            cancellationToken
+        );
+        await using var factory = ProjectFactory.Create(directory: subdirectory);
+        _ = factory
+            .AddCSharpProject(projectBuilder => projectBuilder.WithTargetFramework(TargetFramework.Net10))
+            .AddGlobalJson(Constants.RuntimeSdkDefault, jsonBuilder =>
+                jsonBuilder.SetRollForward(RollForward.LatestMajor)
+            );
+
+        var result = await factory.BuildAsync(cancellationToken: cancellationToken);
+
+        _ = await Assert.That(result.HasErrors()).IsTrue();
+    }
+
+    [Test]
     public async Task BuildAsync_SecondBuild_OverwritesOnlyGeneratedFiles(CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();

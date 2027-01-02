@@ -5,4 +5,9 @@
   <ItemGroup>
     <PackageReference Include="Newtonsoft.Json" Aliases="NJson" Version="13.0.1" />
   </ItemGroup>
+  <Target Name="_NetEvolveSetErrorLogPerTargetFramework" BeforeTargets="CoreCompile" Condition="'$(TargetFrameworks)' != '' and '$(ErrorLog)' == 'result.sarif,version=2.1'">
+    <PropertyGroup>
+      <ErrorLog>netevolve.projectbuilders.result.$(TargetFramework).sarif,version=2.1</ErrorLog>
+    </PropertyGroup>
+  </Target>
 </Project>
