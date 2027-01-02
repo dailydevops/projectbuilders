@@ -597,6 +597,12 @@ public class ProjectFactoryTests
     [Arguments("-p:ConnectionString=\"synthetic-value\";Name=plain")]
     [Arguments("-p:Name=it\"s;ApiKey=synthetic-value")]
     [Arguments("-p:ApiKey=synthetic%2Dvalue")]
+    [Arguments("-p:ApiK\"ey\"=synthetic-value")]
+    [Arguments("-p:\"ApiK\"ey=synthetic-value")]
+    [Arguments("-p:ApiK\"\"ey=synthetic-value")]
+    [Arguments("-p:ApiK\"ey=synthetic-value")]
+    [Arguments("-p:P\"AT\"=synthetic-value")]
+    [Arguments("-p:Name=plain;Client\"Sec\"ret=synthetic-value")]
     public async Task AddSensitiveValues_SensitiveProperty_MasksValue(string arg)
     {
         var logger = new ListLogger();
